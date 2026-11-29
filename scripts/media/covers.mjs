@@ -53,21 +53,22 @@ const SCENE = {
 // above the road, and looks at a point given relative to the car (fwd along its heading, left to its left); roll tilts it (degrees).
 // shift moves the subject in the frame (fraction of the frame, like a shift lens) without changing perspective.
 const COVERS = {
-  // the logo: top-left corner of its block at (x, y) in px, font size in px; align 'left' | 'center'.
-  // Kept well inside the frame: portals put badges on the corners and the title along the bottom.
+  // the logo: its block at (x, y) in px, font size in px; align 'left' | 'center' | 'right' (x is then the
+  // distance from the right edge). Kept well inside the frame, and out of the top-left quarter in each
+  // direction (25% x 25%): CrazyGames puts labels such as "New" or "Updated" over the top-left corner.
   // scrim: a dark gradient behind the logo so it reads on any background.
   landscape: { w: 1920, h: 1080,
     cam: { ahead: 9.5, lat: -0.85, up: 1.7, look: { fwd: 0, left: 0, up: 0.75 }, fov: 27, roll: -4, shift: [0.2, 0.2] },
-    logo: { x: 140, y: 120, size: 230, align: 'left' },
-    scrim: 'radial-gradient(ellipse 46% 50% at 24% 30%, rgba(10,16,34,.58) 0%, rgba(10,16,34,.36) 50%, rgba(10,16,34,0) 100%)' },
+    logo: { x: 140, y: 110, size: 220, align: 'right' },
+    scrim: 'radial-gradient(ellipse 44% 48% at 74% 28%, rgba(10,16,34,.58) 0%, rgba(10,16,34,.36) 50%, rgba(10,16,34,0) 100%)' },
   portrait: { w: 800, h: 1200,
     cam: { ahead: 12, lat: -0.4, up: 2.6, look: { fwd: -2, left: 0, up: 0.75 }, fov: 32, roll: -3, shift: [-0.05, 0.22] },
-    logo: { x: 0, y: 170, size: 172, align: 'center' },
-    scrim: 'linear-gradient(180deg, rgba(10,16,34,.62) 0%, rgba(10,16,34,.42) 30%, rgba(10,16,34,.12) 44%, rgba(10,16,34,0) 52%)' },
+    logo: { x: 0, y: 345, size: 160, align: 'center' },
+    scrim: 'linear-gradient(180deg, rgba(10,16,34,.5) 0%, rgba(10,16,34,.5) 36%, rgba(10,16,34,.18) 50%, rgba(10,16,34,0) 58%)' },
   square: { w: 800, h: 800,
     cam: { ahead: 11, lat: -0.65, up: 2.0, look: { fwd: -1, left: 0, up: 0.75 }, fov: 30, roll: -4, shift: [0.08, 0.18] },
-    logo: { x: 0, y: 105, size: 150, align: 'center' },
-    scrim: 'radial-gradient(ellipse 62% 40% at 50% 28%, rgba(10,16,34,.6) 0%, rgba(10,16,34,.36) 55%, rgba(10,16,34,0) 100%)' },
+    logo: { x: 0, y: 232, size: 132, align: 'center' },
+    scrim: 'radial-gradient(ellipse 62% 40% at 50% 40%, rgba(10,16,34,.6) 0%, rgba(10,16,34,.36) 55%, rgba(10,16,34,0) 100%)' },
 };
 const ONLY = opt('only', Object.keys(COVERS).join(',')).split(',');
 
@@ -246,7 +247,7 @@ function overlayHtml(name, cv, img) {
   .scrim { position: absolute; inset: 0; background: ${cv.scrim}; }
   .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse 85% 85% at 55% 55%, transparent 60%, rgba(5,6,10,.45) 100%); }
   /* the game's .logo: heavy italic caps, TOUR in the accent colour */
-  .logo { position: absolute; left: ${L.x}px; top: ${L.y}px; ${L.align === 'center' ? `width: ${cv.w - 2 * L.x}px; text-align: center;` : ''}
+  .logo { position: absolute; top: ${L.y}px; ${L.align === 'right' ? `right: ${L.x}px; text-align: right;` : `left: ${L.x}px;`} ${L.align === 'center' ? `width: ${cv.w - 2 * L.x}px; text-align: center;` : ''}
     margin: 0; font: italic 900 ${L.size}px/0.9 Inter, 'Inter Display', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
     letter-spacing: .01em; color: #f4f5f7; text-transform: uppercase;
     text-shadow: ${L.size * 0.012}px ${L.size * 0.03}px 0 rgba(6,8,14,.55), 0 ${L.size * 0.04}px ${L.size * 0.16}px rgba(0,0,0,.6); }
