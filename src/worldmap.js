@@ -125,6 +125,14 @@ export function terrainLayer(world, size = 1536) {
   ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(190,235,255,0.28)'; ctx.lineWidth = 7; ctx.stroke(coast);
   ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.6; ctx.stroke(coast);
+  // the rivers, over the surf where they reach the sea
+  ctx.save(); ctx.clip(coast);
+  for (const [grow, color] of [[7, 'rgba(24,52,48,0.35)'], [2.5, 'rgba(214,238,240,0.7)'], [0, `rgb(${T.shallow.map(Math.round).join()})`]]) for (const r of world.rivers.list) {
+    ctx.fillStyle = color; ctx.beginPath();
+    for (const s of r.samples) { ctx.moveTo(X(s.x) + s.hw * px + grow / 2, X(s.z)); ctx.arc(X(s.x), X(s.z), s.hw * px + grow / 2, 0, Math.PI * 2); }
+    ctx.fill();
+  }
+  ctx.restore();
   world._mapTerrain = cv;
   return cv;
 }
@@ -170,6 +178,7 @@ export function drawPropFootprints(ctx, props, view, scale) {
     if (p.x < view.x0 - 30 || p.x > view.x1 + 30 || p.z < view.z0 - 30 || p.z > view.z1 + 30) continue;
     ctx.fillStyle = PROP_MAP_COLORS[p.kind](p);
     ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 1 / scale;
+    if (p.kind === 'lighthouse') { drawLighthouse(ctx, p.x, p.z, Math.max(13, 15 / scale)); continue; }
     if (p.kind === 'silo' || p.kind === 'watertower') {
       ctx.beginPath(); ctx.arc(p.x, p.z, p.w / 2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       continue;
@@ -180,6 +189,17 @@ export function drawPropFootprints(ctx, props, view, scale) {
     ctx.strokeRect(-p.w / 2, -p.d / 2, p.w, p.d);
     ctx.restore();
   }
+}
+
+/** A little lighthouse, `r` units tall either side of the point. */
+function drawLighthouse(ctx, x, y, r) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(r / 10, r / 10); ctx.lineJoin = 'round';
+  ctx.fillStyle = 'rgba(255,236,160,0.55)'; ctx.beginPath(); ctx.moveTo(0, -6.4); ctx.lineTo(15, -11); ctx.lineTo(15, -2); ctx.closePath(); ctx.moveTo(0, -6.4); ctx.lineTo(-15, -11); ctx.lineTo(-15, -2); ctx.closePath(); ctx.fill();
+  const tower = (a, b, color) => { const w = (t) => 2.2 + 1.9 * t; ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(-w(a), -4 + 13 * a); ctx.lineTo(w(a), -4 + 13 * a); ctx.lineTo(w(b), -4 + 13 * b); ctx.lineTo(-w(b), -4 + 13 * b); ctx.fill(); };
+  ctx.strokeStyle = 'rgba(12,16,24,0.9)'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(-2.2, -4); ctx.lineTo(-4.1, 9); ctx.lineTo(4.1, 9); ctx.lineTo(2.2, -4); ctx.lineTo(2.2, -8); ctx.lineTo(0, -11); ctx.lineTo(-2.2, -8); ctx.closePath(); ctx.stroke();
+  for (let i = 0; i < 5; i++) tower(i / 5, (i + 1) / 5, i % 2 ? '#d8352a' : '#fff');
+  ctx.fillStyle = '#ffe9a0'; ctx.fillRect(-2.2, -8, 4.4, 4); ctx.fillStyle = '#d8352a'; ctx.beginPath(); ctx.moveTo(-3, -8); ctx.lineTo(0, -11.5); ctx.lineTo(3, -8); ctx.fill();
+  ctx.restore();
 }
 
 /** Draw a route polyline (world coordinates; transform already set). */
@@ -821,7 +841,7 @@ export class WorldMap {
       ctx.restore();
     }
     // farms, villages, cabins, gas stations… once zoomed in enough to make them out
-    if (s > 0.14) drawPropFootprints(ctx, W.props, view, s);
+    if (s > 0.14) drawPropFootprints(ctx, W.props, view, s); else drawPropFootprints(ctx, W.lighthouses, view, s);
     const stride = Math.max(1, Math.min(8, Math.round(1.5 / (s * W.spacing))));
     strokeRoads(ctx, W, s, { stride, view, widthBoost: s < 0.25 ? 1.6 : 1 });
     if (this.hz.routeIdx && this.hz.routeIdx.length > 1) strokeRoute(ctx, W, this.hz.routeIdx, s, Math.max(4, Math.min(9, 12 * s + 3)));
@@ -882,6 +902,19 @@ export class WorldMap {
         if (!free(p.x, p.y, tw + 8, 18)) continue;
         ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(14,40,70,0.75)'; ctx.strokeText(f.name, p.x, p.y);
         ctx.fillStyle = 'rgba(214,240,255,0.95)'; ctx.fillText(f.name, p.x, p.y);
+      }
+      ctx.restore();
+    }
+    // rivers and lakes along their course
+    if (s > 0.14) {
+      ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `italic 600 ${s > 0.3 ? 14 : 12}px Segoe UI, Arial`;
+      for (const r of W.rivers.list) for (const at of [0.24, 0.62]) {
+        const q = r.samples[Math.round(r.samples.length * at)], p = this.toScreen(q.x, q.z), tw = ctx.measureText(r.name).width;
+        if (tw > r.length * s * 0.8 || !free(p.x, p.y, tw + 8, 18)) continue;
+        let a = Math.atan2(q.tz, q.tx); if (a > Math.PI / 2) a -= Math.PI; if (a < -Math.PI / 2) a += Math.PI;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(a);
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(14,40,70,0.8)'; ctx.strokeText(r.name, 0, 0); ctx.fillStyle = 'rgba(214,240,255,0.95)'; ctx.fillText(r.name, 0, 0);
+        ctx.restore();
       }
       ctx.restore();
     }

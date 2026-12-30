@@ -33,7 +33,7 @@ test('hostile values never get through', () => {
   // apart from names (escaped where they are shown), no markup anywhere
   const q = json(p); q.name = ''; q.setup.players.forEach((x) => { x.name = ''; });
   assert.ok(!/[<>]/.test(JSON.stringify(q)), JSON.stringify(q));
-  assert.deepEqual(p.cars, ['hornet']); assert.equal(p.selected, 'hornet');
+  assert.deepEqual(p.cars, ['hornet', 'raiden']); assert.equal(p.selected, 'hornet');
   assert.ok(Number.isFinite(p.money) && p.upgrades.hornet.engine <= 10 && p.upgrades.hornet.tires === 0);
   assert.deepEqual(p.bestLaps, {});
   assert.ok(p.settings.volume <= 1 && p.settings.hudScale <= 1.5 && p.setup.laps <= 10);

@@ -155,6 +155,7 @@ export class DriftFx {
     // Colours: rubber smoke is light grey, dust takes the ground colour; both dim at night.
     const dim = this.night ? 0.35 : 1;
     this.smokeColor = new THREE.Color(0xd8d8dc).multiplyScalar(dim);
+    this.sprayColor = new THREE.Color(0xeaf4f6).multiplyScalar(dim);
     this.dustColor = new THREE.Color(th.groundAlt).lerp(new THREE.Color(0xffffff), 0.25).multiplyScalar(dim);
 
     // Per-wheel trail state, keyed by wheel object
@@ -181,6 +182,11 @@ export class DriftFx {
     const fx = sinH, fz = cosH;          // forward
     const lx = cosH, lz = -sinH;         // car-local +x (left side)
     const track = this.track;
+    // splashing through the edge of a river
+    if (car.wade > 0.05 && car.speed > 2) {
+      car.splash = (car.splash || 0) + dt * 60 * car.wade;
+      for (; car.splash >= 1; car.splash -= 1) { const s = Math.random() < 0.5 ? 1 : -1, a = 1.7 - Math.random() * 1.4; this._spawnPuff(car, car.pos.x + fx * a + lx * s, car.pos.z + fz * a + lz * s, 1, false, this.sprayColor); }
+    }
     for (const w of car.wheels) {
       const front = car.frontWheels.includes(w.parent);
       // Fronts only mark when the whole car is really sideways (the handbrake leaves the fronts rolling).
@@ -234,7 +240,7 @@ export class DriftFx {
     this.skidAlpha.addUpdateRange(b, 4); this.skidAlpha.needsUpdate = true;
   }
 
-  _spawnPuff(car, x, z, k, rubber) {
+  _spawnPuff(car, x, z, k, rubber, color = null) {
     const i = this.puffHead;
     this.puffHead = (i + 1) % this.maxPuffs;
     const p = this.puffs[i];
@@ -249,7 +255,7 @@ export class DriftFx {
     p.s1 = (rubber ? 2.4 : 3.2) + Math.random() * 1.2;
     const y = this.track.heightAtPos(this.tmp.set(x, 0, z), car.trackIdx) + ROAD_LIFT + 0.25;
     this.puffPos.setXYZ(i, x + r() * 0.4, y, z + r() * 0.4);
-    const c = rubber ? this.smokeColor : this.dustColor;
+    const c = color || (rubber ? this.smokeColor : this.dustColor);
     this.puffColor.setXYZ(i, c.r, c.g, c.b);
     this.puffSize.setX(i, p.s0);
     this.puffAlpha.setX(i, p.a0);

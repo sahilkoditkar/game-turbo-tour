@@ -8,8 +8,8 @@ const WAIT = 4000;
 const FIXED = ['vendor/three.module.min.js', 'assets/favicon.svg', 'assets/favicon-32.png', 'assets/favicon-192.png', 'assets/apple-touch-icon.png'];
 const CODE = [
   './', 'style.css', 'showroom.html', 'site.webmanifest',
-  ...['ai', 'audio', 'batcher', 'car', 'cardesigns', 'career', 'carkit', 'carmodels', 'coachwork', 'crash', 'data', 'dom', 'facade', 'flags', 'format', 'fx', 'garage3d', 'grid', 'ground',
-    'horizon', 'horizonhud', 'hud', 'input', 'loading', 'look', 'main', 'menunav', 'nature', 'post', 'props', 'quality', 'race', 'rival', 'save', 'scenekit', 'scenery',
+  ...['ai', 'audio', 'batcher', 'bridges', 'car', 'cardesigns', 'career', 'carkit', 'carmodels', 'coachwork', 'crash', 'data', 'dom', 'facade', 'flags', 'format', 'fx', 'garage3d', 'grid', 'ground',
+    'horizon', 'horizonhud', 'hud', 'input', 'lighthouse', 'loading', 'look', 'main', 'menunav', 'nature', 'post', 'props', 'quality', 'race', 'rival', 'rivers', 'save', 'scenekit', 'scenery',
     'settings', 'setup', 'showroom', 'sky', 'step', 'streetlife', 'studio', 'surface', 'takeover', 'textures', 'track', 'trackart', 'tracks', 'traffic', 'ui', 'water', 'wheels', 'widgets', 'world', 'worlddef', 'worldmap',
   ].map((m) => `src/${m}.js`),
 ];

@@ -5,7 +5,7 @@
 // someone else. Every field is therefore rebuilt here from a known shape: numbers are finite
 // and in range, ids exist in the game's own lists, strings are short, unknown keys are dropped.
 // Nothing downstream has to wonder what a profile field holds.
-import { CARS, SERIES, UPGRADES, AI_DRIVERS, PLAYER_COLORS, RETIRED_CARS, getCar } from './data.js';
+import { CARS, STARTER, SERIES, UPGRADES, AI_DRIVERS, PLAYER_COLORS, RETIRED_CARS, getCar } from './data.js';
 import { TRACKS } from './tracks.js';
 import { REGION_IDS, defaultTurf } from './takeover.js';
 import { TOUCH_DEFAULTS, TOUCH_LAYOUTS, SCHEMES } from './input.js';
@@ -151,7 +151,7 @@ function cleanHorizon(v) {
 export function defaultSetup() {
   return {
     trackId: 'sunrise', laps: 3, aiCount: 5, difficulty: 1,
-    players: [{ name: 'Player 1', carId: 'classic', colorIndex: getCar('classic').paint }, { name: 'Player 2', carId: 'hornet', colorIndex: getCar('hornet').paint }],
+    players: [{ name: 'Player 1', carId: STARTER, colorIndex: getCar(STARTER).paint }, { name: 'Player 2', carId: 'hornet', colorIndex: getCar('hornet').paint }],
   };
 }
 function cleanSetup(v) {
@@ -165,7 +165,7 @@ function cleanSetup(v) {
 
 export function defaultProfile() {
   return {
-    v: SAVE_VERSION, name: 'You', money: 5000, cars: ['classic'], selected: 'classic', colorIndex: 0, paint: {},
+    v: SAVE_VERSION, name: 'You', money: 5000, cars: [STARTER], selected: STARTER, colorIndex: 0, paint: {},
     upgrades: { classic: levels() },
     series: {}, stats: { races: 0, wins: 0, podiums: 0, earned: 0 },
     bestLaps: {},
@@ -191,7 +191,7 @@ export function sanitizeProfile(raw) {
     if (cars.includes(r.to) || had.includes(r.to)) out.money = Math.min(MONEY_MAX, out.money + r.price);
     else { cars.push(r.to); if (own(ups, id) && !own(ups, r.to)) upFrom[r.to] = id; }
   }
-  if (!cars.length) cars.push(CARS[0].id);
+  if (!cars.includes(STARTER)) cars.push(STARTER);      // everyone has the starter, saves from before it changed too
   out.cars = cars;
   const sel = typeof p.selected === 'string' && own(RETIRED_CARS, p.selected) ? RETIRED_CARS[p.selected].to : p.selected;
   out.selected = cars.includes(sel) ? sel : cars[0];

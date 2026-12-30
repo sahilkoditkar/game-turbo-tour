@@ -1,16 +1,19 @@
 // Static game data: cars, upgrades, career series, AI drivers.
 
+/** The car every player begins with. The slower Retro 62 Roadster is on sale for its open top. */
+export const STARTER = 'raiden';
+
 export const CARS = [
   {
-    id: 'classic', name: 'Retro 62 Roadster', price: 0,
-    desc: 'An open 1960s two-seater: long bonnet, wire wheels, chrome and a wooden steering wheel. Your first car: forgiving, sweet-handling and cheap to upgrade.',
+    id: 'classic', name: 'Retro 62 Roadster', price: 3500,
+    desc: 'An open 1960s two-seater: long bonnet, wire wheels, chrome and a wooden steering wheel. The slowest car here, and nobody who buys one minds: no roof, all sky.',
     paint: 12,   // Racing Green: the colour it leaves the factory in
     stats: { maxSpeed: 58, accel: 16, grip: 6.8, turn: 1.04, brake: 36 },
     shape: 'classic',
   },
   {
     id: 'raiden', name: 'Raiden RZ', price: 4500,
-    desc: 'A 90s twin-turbo coupe with soft shoulders, three round tail lamps a side and a tall hoop wing. A cheap first step up that loves upgrades.',
+    desc: 'A 90s twin-turbo coupe with soft shoulders, three round tail lamps a side and a tall hoop wing. Your first car: quick, forgiving, and it loves upgrades.',
     paint: 0,   // Turbo Orange: the colour it leaves the factory in
     stats: { maxSpeed: 62, accel: 18, grip: 7.2, turn: 1.06, brake: 38 },
     shape: 'raiden',
@@ -92,7 +95,7 @@ export const CARS = [
  * price refunded when it already owns that one (see career.loadProfile).
  */
 export const RETIRED_CARS = {
-  hatch: { to: 'classic', price: 0 },
+  hatch: { to: 'raiden', price: 0 },
   gt: { to: 'hornet', price: 14000 },
   proto: { to: 'fiamma', price: 32000 },
   hyper: { to: 'fiamma', price: 48000 },
@@ -215,5 +218,5 @@ export const SERIES = [
   },
 ];
 
-export function getCar(id) { return CARS.find(c => c.id === id) || CARS[0]; }
+export function getCar(id) { return CARS.find(c => c.id === id) || CARS.find(c => c.id === STARTER); }
 export function getSeries(id) { return SERIES.find(s => s.id === id); }

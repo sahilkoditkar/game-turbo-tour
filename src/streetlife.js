@@ -89,7 +89,7 @@ export class StreetLife {
     tag.scale.set(1.5, 1.5, 1); tag.position.y = 3; tag.renderOrder = 5;
     car.mesh.add(tag);
     hz.scene.add(car.mesh);
-    const r = new Rival({ id: ++this.count, car, crew, name: o.name, side: o.side || 1, top: mine.maxSpeed });
+    const r = new Rival({ id: ++this.count, car, crew, name: o.name, side: o.side || 1, top: mine.maxSpeed, tag });
     this.rivals.push(r);
     return r;
   }
@@ -126,7 +126,7 @@ export class StreetLife {
     let best = null, routes = 0;
     for (let k = 0; k < 6000 && routes < 14; k++) {
       const i = Math.floor(rand() * W.count), s = S[i], d = Math.hypot(s.p.x - p.x, s.p.z - p.z), road = W.roadOf(i);
-      if (d < min * 0.45 || d > max || s.jz || (!road.closed && (s.li < 25 || s.li > road.n - 25))) continue;
+      if (d < min * 0.45 || d > max || s.jz || s.br || (!road.closed && (s.li < 25 || s.li > road.n - 25))) continue;
       if (region && W.regionAt(s.p.x, s.p.z).id !== region) continue;
       routes++;
       const route = W.route(from, i);
@@ -148,7 +148,7 @@ export class StreetLife {
     let pick = null;
     for (let k = 0; k < 4000 && !pick; k++) {
       const i = Math.floor(rand() * W.count), s = W.samples[i], road = W.roadOf(i);
-      if (W.regionAt(s.p.x, s.p.z).id !== region || road.kind === 'dirt' || s.jz || Math.abs(s.slope) > 0.05 || (!road.closed && (s.li < 40 || s.li > road.n - 40))) continue;
+      if (W.regionAt(s.p.x, s.p.z).id !== region || road.kind === 'dirt' || s.jz || s.br || Math.abs(s.slope) > 0.05 || (!road.closed && (s.li < 40 || s.li > road.n - 40))) continue;
       if (W.markers.some((m) => Math.hypot(m.x - s.p.x, m.z - s.p.z) < 120)) continue;
       const goal = this._goal(i, range[0], range[1], { region, rand });
       if (goal) pick = { i, goal };
@@ -279,6 +279,12 @@ export class StreetLife {
     else this._idle(dt);
     this._bossCars();
     // drivers whose part is over go their own way, until you no longer see them
+    // the badge over a crew car: small beside you, still easy to spot a street away
+    const eye = this.hz.camera.position;
+    for (const r of this.rivals) {
+      const size = Math.min(3.4, Math.max(0.7, r.car.pos.distanceTo(eye) * 0.045));
+      r.tag.scale.set(size, size, 1); r.tag.position.y = 1.65 + size * 0.5;
+    }
     for (const r of [...this.rivals]) {
       const d = Math.hypot(r.car.pos.x - car.pos.x, r.car.pos.z - car.pos.z);
       if (r.leaving === undefined) continue;

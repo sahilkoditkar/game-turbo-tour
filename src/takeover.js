@@ -13,7 +13,7 @@ export const YOU = { id: 'you', name: 'You', color: 0xff6a1a };
  * `pace`: how quick they are next to you (1 = your car, driven well).
  */
 export const CREWS = [
-  { id: 'hedge', region: 'grass', name: 'Hedgerunners', color: 0x9be15d, cars: ['raiden', 'classic'], pace: 0.92, boss: 'Bramble', bossCar: 'raiden',
+  { id: 'hedge', region: 'grass', name: 'Hedgerunners', color: 0x9be15d, cars: ['classic', 'muscle'], pace: 0.92, boss: 'Bramble', bossCar: 'muscle',
     crew: ['Thorn', 'Clover', 'Fox'], about: 'Country-lane racers who know every hedge in Meadowvale.',
     dare: 'You have been all over my lanes. Beat me to the finish and they are yours.', beaten: 'Fair is fair. Take the keys, and mind the hedges.' },
   { id: 'salt', region: 'coast', name: 'Salt Riders', color: 0x2fe0c8, cars: ['mamba', 'classic'], pace: 0.94, boss: 'Riptide', bossCar: 'mamba',
@@ -22,7 +22,7 @@ export const CREWS = [
   { id: 'mud', region: 'forest', name: 'Mud Dogs', color: 0xd9a066, cars: ['rally', 'groupb'], pace: 0.955, boss: 'Timber', bossCar: 'rally',
     crew: ['Moss', 'Badger', 'Axle'], about: 'Gravel, tree roots and no brakes. Pinewood Hills is their back yard.',
     dare: 'Tarmac hero, are you? Try the woods.', beaten: 'Did not think you had it in you. The woods are yours.' },
-  { id: 'dust', region: 'desert', name: 'Dust Devils', color: 0xffd93b, cars: ['muscle', 'pony'], pace: 0.97, boss: 'Scorch', bossCar: 'hornet',
+  { id: 'dust', region: 'desert', name: 'Dust Devils', color: 0xffd93b, cars: ['pony', 'raiden'], pace: 0.97, boss: 'Scorch', bossCar: 'hornet',
     crew: ['Cactus', 'Rattler', 'Ember'], about: 'Big engines on long desert straights.',
     dare: 'Eight cylinders say you eat my dust.', beaten: 'Quickest thing I have seen out here. Red Mesa is yours.' },
   { id: 'cold', region: 'alpine', name: 'Cold Front', color: 0x7cc8ff, cars: ['groupb', 'rally'], pace: 0.985, boss: 'Whiteout', bossCar: 'groupb',

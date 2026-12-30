@@ -127,7 +127,7 @@ export function standings(profile, seriesId) {
 
 /** Build the AI field for a series (consistent across its events). */
 export function seriesField(series) {
-  const tierCar = ['classic', 'hornet', 'fiamma', 'formula'][series.tier - 1] || 'formula';
+  const tierCar = ['raiden', 'hornet', 'fiamma', 'formula'][series.tier - 1] || 'formula';
   const lvl = Math.min(5, series.tier - 1);
   const baseStats = effectiveStats(getCar(tierCar), { engine: lvl, tires: lvl, brakes: lvl, aero: lvl });
   return AI_DRIVERS.slice(0, series.aiCount).map((d, i) => {

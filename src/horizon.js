@@ -12,7 +12,8 @@ import { addGroundAttributes, groundMaterial, roadMaterial, blockMaterial, addDe
 import { facadeMaterial, facadeUV } from './facade.js';
 import { drawViews, compile } from './post.js';
 import { warmTextures } from './textures.js';
-import { seaMesh } from './water.js';
+import { seaMesh, riverMesh } from './water.js';
+import { Lighthouses } from './lighthouse.js';
 import { vegetationMesh, vegetationSteps, hasGrass, wind } from './nature.js';
 import { substeps, MAX_FRAME } from './step.js';
 import { fmtSpeed } from './format.js';
@@ -347,6 +348,8 @@ export class Horizon {
       let h = W.baseHeight(x, z);
       const near = W.nearestGlobal(x, z, 5);
       if (near.idx >= 0) h = Math.min(h, W.samples[near.idx].p.y);
+      const rv = W.rivers.at(x, z);
+      if (rv && rv.d < 110) h = Math.min(h, rv.y - 3.5);        // and under the rivers
       fp.setY(i, h - 4);
       groundColor(W, x, z, fp.getY(i), col, cover);
       covers.push(cover[0], cover[1], cover[2], cover[3]);
@@ -367,6 +370,8 @@ export class Horizon {
     const sea = seaMesh(coast, SEA_LEVEL, { deep: 0x0c4058, shallow: 0x2a9896 });
     this.seaTime = sea.userData.time;
     this.scene.add(sea);
+    for (const r of W.rivers.list) this.scene.add(riverMesh(r, this.seaTime));
+    this.lights = new Lighthouses(this.scene, W.lighthouses, this.highQ);
 
     // Shared terrain material (ground.js): region colours with grain, patches and bare rock
     this.terrainMat = groundMaterial({ rock: 0x8a8580 });
@@ -589,7 +594,7 @@ export class Horizon {
         const out = [];
         for (let t = 0; t < count * 3 && out.length < count; t++) {
           const x = x0 + (rand() - 0.5) * CHUNK, z = z0 + (rand() - 0.5) * CHUNK;
-          if (coastDist(x, z) < 45) continue;
+          if (coastDist(x, z) < 45 || W.rivers.dist(x, z) < clearance * 0.6) continue;
           if (x > CITY.x0 - 90 && x < CITY.x1 + 90 && z > CITY.z0 - 90 && z < CITY.z1 + 90) continue;
           const near = W.nearestGlobal(x, z, 1);
           if (near.idx >= 0 && near.dist < W.samples[near.idx].hw + clearance) continue;
@@ -610,7 +615,7 @@ export class Horizon {
           const x = x0 + (rand() - 0.5) * CHUNK, z = z0 + (rand() - 0.5) * CHUNK, near = W.nearestGlobal(x, z, 1);
           if (near.idx < 0) continue;
           const off = near.dist - W.samples[near.idx].hw;
-          if (off < 3.2 || off > 4 + rand() * 26 || coastDist(x, z) < 60) continue;
+          if (off < 3.2 || off > 4 + rand() * 26 || coastDist(x, z) < 60 || W.rivers.dist(x, z) < 2.5) continue;
           grass.push([x, z, 0.8 + rand() * 0.8, rand() * 6.283, W.terrainHeight(x, z)]);
         }
         yield;
@@ -743,6 +748,7 @@ export class Horizon {
     dt = Math.min(dt, MAX_FRAME);
     this.time += dt;
     this.seaTime.value = wind.value = this.time;
+    this.lights.update(dt, this.camera.position);
     const car = this.car;
     const p = this.profile;
     const ctl = getControl(p.settings.p1Control);
@@ -847,6 +853,20 @@ export class Horizon {
       let gz = coastDist(car.pos.x, car.pos.z + e) - coastDist(car.pos.x, car.pos.z - e);
       const gl = Math.hypot(gx, gz) || 1;
       push(gx / gl, gz / gl, DEEP - d);
+    }
+    // a river: you can wade in at the edge, the deep middle turns you back (a bridge is above it all)
+    const rv = this.world.rivers.at(car.pos.x, car.pos.z);
+    car.wade = 0;
+    if (rv && rv.d < 0) {
+      const s = this.world.samples[car.trackIdx];
+      if (!(s.br && Math.abs(this.world.lateral(car.pos, car.trackIdx)) < s.hw + 1.6)) {
+        const c = this.world.rivers.S[rv.i], side = Math.sign((car.pos.x - c.x) * -c.tz + (car.pos.z - c.z) * c.tx) || 1;
+        const deep = -rv.d;
+        car.wade = Math.min(1, deep / 4);
+        const drag = 1 - 0.022 * car.wade;
+        car.vel.x *= drag; car.vel.z *= drag; car.vf *= drag; car.vr *= drag;
+        if (deep > 5) push(-c.tz * side, c.tx * side, Math.min(1.2, deep - 5));
+      }
     }
     // buildings in the surrounding chunks (each is a box turned to face its street)
     const ccx = Math.floor(car.pos.x / CHUNK), ccz = Math.floor(car.pos.z / CHUNK);
@@ -1161,7 +1181,7 @@ export class Horizon {
     this.audio.stopEngines();
     this.disposed = true;
     this.street.dispose();
-    this.flags.dispose();
+    this.flags.dispose(); this.lights.dispose();
     this.hud.dispose();
     this.fx.dispose();
     this.input.setTouchVisible(false);
@@ -1260,7 +1280,7 @@ function disposeGroup(root, all = false) {
 /** Ground colour at a point from the region blend, height (snow) and a little noise. */
 const C = {
   grass: new THREE.Color(0x6c9340), grassAlt: new THREE.Color(0x5a8236), forest: new THREE.Color(0x537838), desert: new THREE.Color(0xc99f67), desertAlt: new THREE.Color(0xb27f50),
-  rock: new THREE.Color(0x85827c), snow: new THREE.Color(0xe6ecf3), city: new THREE.Color(0x96948e), sand: new THREE.Color(0xd3c096), seabed: new THREE.Color(0x4b6b62), coast: new THREE.Color(0x7b9c4a), scree: new THREE.Color(0x6e7452),
+  rock: new THREE.Color(0x85827c), snow: new THREE.Color(0xe6ecf3), city: new THREE.Color(0x96948e), sand: new THREE.Color(0xd3c096), seabed: new THREE.Color(0x4b6b62), bank: { meadow: new THREE.Color(0x8d8468), forest: new THREE.Color(0x5a5342), desert: new THREE.Color(0xb27a4e) }, coast: new THREE.Color(0x7b9c4a), scree: new THREE.Color(0x6e7452),
 };
 const tmpC = new THREE.Color();
 /** Ground colour at a point and, in `cover`, the shares of [grass, sand, rock, snow] for the ground shader. */
@@ -1287,6 +1307,14 @@ function groundColor(W, x, z, h, out, cover) {
     cover[1] += beach * (1 - w.alpine * 0.85); cover[2] += beach * w.alpine * 0.85;
   }
   if (cd < 0) out.lerp(C.seabed, smoothstep(0, -120, cd));
+  // river banks: pebbles and mud at the water's edge, red sand in the desert
+  const rv = W.rivers.at(x, z);
+  if (rv && rv.d < 13) {
+    const k = (1 - smoothstep(1, 13, rv.d)) * (1 - beach);
+    out.lerp(C.bank[rv.river.look], k);
+    for (let q = 0; q < 4; q++) cover[q] *= 1 - k;
+    cover[rv.river.look === 'forest' ? 2 : 1] += k;
+  }
   out.multiplyScalar(0.92 + n * 0.16);
 }
 

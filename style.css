@@ -175,6 +175,7 @@ kbd { font-family: ui-monospace, Menlo, monospace; background: rgba(255,255,255,
 #toasts { position: fixed; bottom: 24px; left: 0; right: 0; z-index: 60; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; padding: 0 16px; }
 .toast { background: #10131b; border: 1px solid rgba(255,255,255,.16); padding: 12px 18px; border-radius: 12px; font-weight: 600; animation: rise .25s; max-width: 560px; }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }
+@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes fadein { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
 kbd { display: inline-block; line-height: 1.3; margin: 0; }
 .chip .badge { font-size: 11px; padding: 2px 5px; margin-left: 4px; vertical-align: middle; }
@@ -487,7 +488,7 @@ button.roam { border-color: rgba(255,210,63,.35); }
   body:not(.touch-ui) .hz-guide:not(.hidden) ~ .msg { top: 152px; }
 }
 .hz-toasts { position: absolute; right: 16px; top: 166px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
-.hz-toast { background: rgba(0,0,0,.5); border-radius: 8px; padding: 6px 10px; font-size: 14px; font-weight: 700; animation: fadein .25s; transition: opacity .5s; }
+.hz-toast { background: rgba(0,0,0,.5); border-radius: 8px; padding: 6px 10px; font-size: 14px; font-weight: 700; animation: rise .25s; transition: opacity .5s; }
 .hz-toast.out { opacity: 0; }
 .hz-hint { position: absolute; bottom: 14px; right: 20px; font-size: 11px; color: rgba(255,255,255,.55); }
 .hz-prompt { pointer-events: auto; cursor: pointer; }
