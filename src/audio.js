@@ -210,6 +210,7 @@ export class AudioSystem {
   countdown(n) { this.beep(n === 0 ? 1320 : 660, n === 0 ? 0.5 : 0.18, 'square', 0.22); }
   lap() { this.beep(1046, 0.1, 'sine', 0.25); setTimeout(() => this.beep(1568, 0.16, 'sine', 0.25), 110); }
   click() { this.beep(520, 0.05, 'triangle', 0.12); }
+  lose() { [0, 150, 300].forEach((d, i) => setTimeout(() => this.beep([392, 330, 262][i], 0.26, 'triangle', 0.22), d)); }
   finish() { [0, 120, 240, 360].forEach((d, i) => setTimeout(() => this.beep([784, 988, 1175, 1568][i], 0.25, 'triangle', 0.25), d)); }
 }
 

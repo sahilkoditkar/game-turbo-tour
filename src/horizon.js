@@ -1,10 +1,10 @@
-// Free Roam ("Horizon") mode: an open world streamed in 200 m chunks around the
-// player, with the circuits as drive-up events, speed traps, drift zones, speed
-// zones and bonus boards. Progress lives in profile.horizon.
+// Free roam on the island: an open world streamed in 200 m chunks around the player. Six crews
+// run its regions (takeover.js, streetlife.js); the circuits are drive-up events, with speed
+// traps, drift zones, speed zones and bonus boards between them. Progress lives in profile.horizon.
 import * as THREE from 'three';
 import { World, fbm, smoothstep, mulberry32, coastDist, coastline } from './world.js';
 import { Car } from './car.js';
-import { disposeCarMesh } from './carmodels.js';
+import { disposeCarMesh, warmModels } from './carmodels.js';
 import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
 import { buildSky, buildBackdrop } from './sky.js';
@@ -18,7 +18,7 @@ import { substeps, MAX_FRAME } from './step.js';
 import { fmtSpeed } from './format.js';
 import { terrainLayer } from './worldmap.js';
 import { HorizonHUD } from './horizonhud.js';
-import { Traffic } from './traffic.js';
+import { Traffic, TRAFFIC_SHAPES } from './traffic.js';
 import { PropKit, mergeByMaterial } from './props.js';
 import { Batcher } from './batcher.js';
 import { getCar, getSeries, PLAYER_COLORS } from './data.js';
@@ -27,6 +27,9 @@ import { playerStats, seriesState, seriesLock, paintOf } from './career.js';
 import { getControl } from './input.js';
 import { WORLD_HALF, SEA_Z, SEA_LEVEL, CITY, CITY_OUTSKIRTS, BOARD_XP, REGIONS, levelForXp } from './worlddef.js';
 import { crashShake } from './crash.js';
+import { Turf, CREWS, REGION_IDS, crewOf } from './takeover.js';
+import { StreetLife } from './streetlife.js';
+import { TurfFlags } from './flags.js';
 
 const CHUNK = 200;        // metres
 const SEG = 20;           // terrain cells per chunk side (10 m)
@@ -54,13 +57,14 @@ export class Horizon {
   }
 
   /**
-   * @param {object} o { renderer, input, audio, profile, quality, onEvent(marker), onSave(), onLevel(level), world }
+   * @param {object} o { renderer, input, audio, profile, quality, onEvent(marker), onSave(), onLevel(level), onTakeover(crew), world }
    *   onEvent is called with the marker the player pressed Enter at: an event, a championship venue or a garage.
    */
   constructor(o) {
     this.renderer = o.renderer; this.input = o.input; this.audio = o.audio; this.profile = o.profile;
     this.quality = o.quality || 'high';
     this.onEvent = o.onEvent; this.onSave = o.onSave; this.onLevel = o.onLevel || (() => {});
+    this.onTakeover = o.onTakeover || (() => {});
     this.prog = this.profile.horizon;
     this.highQ = this.quality !== 'low';
     this.viewR = VIEW_RADIUS[this.quality] || VIEW_RADIUS.high;
@@ -105,14 +109,17 @@ export class Horizon {
       if (!this.propsByChunk.has(key)) this.propsByChunk.set(key, []);
       this.propsByChunk.get(key).push(p);
     }
+    this.turf = new Turf(this.prog, this.world);      // which crew runs which region, and how much of it is yours
     this._buildProps();
+    this.flags = new TurfFlags(this.scene, this.world, this.turf, this.profile.name);
     this._setupPlayer();
     this.traffic = new Traffic(this, this.highQ ? 26 : 14);
+    this.street = new StreetLife(this);
     this.fx = new DriftFx(this.scene, this.world, this.quality);
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.5, 6000);
     this.camera.userData.shake = 0;
     this.hud = new HorizonHUD(this);
-    if (['new', 'moved', 'event'].includes(this.prog.guide)) this._guideStep(this.prog.guide);
+    if (['new', 'moved', 'event', 'crews'].includes(this.prog.guide)) this._guideStep(this.prog.guide);
     this.resize();
   }
 
@@ -124,6 +131,9 @@ export class Horizon {
     aimSun(this.sun, this.tmp2.copy(this.car.pos));
     await tick('Drawing the map', 0.82);
     terrainLayer(this.world);        // the radar's and the map's background: made here, not on the first frame
+    // the cars you will meet: made here, or each one's first appearance would stop the game for a moment
+    await warmModels([...TRAFFIC_SHAPES, ...CREWS.flatMap((c) => c.cars)], this.quality, (k) => tick('Rolling out the crews', 0.84 + k * 0.06));
+    this.traffic.fill();
     await tick('Warming up the graphics', 0.9);
     await compile(this.renderer, this.scene, this.camera, () => tick('Warming up the graphics', 0.93));
     this.render();                   // the first frame uploads every buffer and texture: behind the loading screen
@@ -154,7 +164,9 @@ export class Horizon {
     // the first-drive guide: brand-new players get the full tour, everyone else a pointer to the new garage
     const P = this.prog;
     if (!P.guide) P.guide = (P.xp || 0) === 0 && !P.pos && !(P.discovered || []).length ? 'new' : 'moved';
-    if (!P.discovered.includes('hq')) P.discovered.push('hq');   // Festival HQ is always on the map
+    else if (P.guide === 'done' && !P.met) P.guide = 'crews';    // a save from before the crews came
+    if (P.guide !== 'new') P.met = true;
+    if (!P.discovered.includes('hq')) P.discovered.push('hq');   // the Home Garage is always on the map
     this._makeCar();
     const saved = P.pos;
     if (saved && Math.abs(saved[0]) < WORLD_HALF && Math.abs(saved[1]) < WORLD_HALF && coastDist(saved[0], saved[1]) > 20) {
@@ -163,7 +175,7 @@ export class Horizon {
       this.tmp.set(saved[0], 0, saved[1]);
       this.car.place(saved[0], saved[1], saved[2], this.world.heightAtPos(this.tmp, this.car.trackIdx));
     } else {
-      // a fresh start: on the ring just short of Festival HQ, driving toward it
+      // a fresh start: on the ring just short of the Home Garage, driving toward it
       const hq = this.world.garages[0];
       this.placeAt(this.world.roadWrap(this.world.roadOf(hq.idx), hq.idx - 30, true));
     }
@@ -187,15 +199,17 @@ export class Horizon {
     // on a phone the prompt is tapped and the map has its own button
     const touch = this.input.isTouchDevice;
     const enter = touch ? 'tap the prompt' : 'press Enter';
-    if (g === 'new') return { title: 'Welcome to Turbo Tour', text: `This is Festival HQ, your garage. Drive onto the glowing pad by its doors and ${enter} to see your cars.` };
-    if (g === 'moved') return { title: 'New: your garage is on the island', text: `Cars, upgrades and championships now live in the world. Festival HQ is your garage: follow the purple route and ${enter} on its pad.` };
-    if (g === 'event') return { title: 'One wallet for everything', text: 'Credits from events, championships, speed traps, drift zones and bonus boards all go to the wallet top right. Follow the route to your first event.' };
-    if (g === 'race') return { title: touch ? 'Tap the prompt to race' : 'Press Enter to race', text: `Championships are the gold trophy markers on the map (${touch ? 'MAP' : 'M'}). Higher levels unlock the bigger ones.` };
+    if (g === 'new') return { title: 'Six crews run this island. Take it from them.', text: `First, your garage: drive onto the glowing pad by its doors and ${enter} to see your car.` };
+    if (g === 'crews') return { title: 'New: six crews run this island', text: 'Races, drifts, speed traps and street duels take ground from the crew that runs the area. Take all of it and their boss comes out to race you.' };
+    if (g === 'moved') return { title: 'New: your garage is on the island', text: `Cars, upgrades and championships now live in the world. The Home Garage is yours: follow the purple route and ${enter} on its pad.` };
+    if (g === 'event') return { title: 'Now for some racing', text: 'Credits from races, duels, speed traps, drift zones and bonus boards all go to the wallet top right. Follow the route to your first race.' };
+    if (g === 'race') return { title: touch ? 'Tap the prompt to race' : 'Press Enter to race', text: `Everything you do here takes ground from the ${crewOf(this.world.regionAt(this.car.pos.x, this.car.pos.z).id).name}, who run this area. Take all of it and their boss comes out to race you. The map (${touch ? 'MAP' : 'M'}) shows who holds what.` };
     return null;
   }
 
   _guideStep(step) {
     this.prog.guide = step;
+    this.prog.met = true;
     this.guideTimer = 0;
     const W = this.world;
     if (step === 'new' || step === 'moved') this.setWaypoint(W.garages[0]);
@@ -362,20 +376,9 @@ export class Horizon {
   _buildProps() {
     const W = this.world, g = new THREE.Group();
     this.props = g;
-    const hub = W.hub;
-    const hs = W.samples[hub.idx];
-    const hubG = makeGantry(hs.hw * 2 + 10, 'HORIZON FESTIVAL', '#ff5a1f', '#fff', 7.5);
-    hubG.position.set(hs.p.x, hs.p.y, hs.p.z); hubG.rotation.y = hs.heading; g.add(hubG);
-    const flagColors = [0xff5a1f, 0x2f7bff, 0x3ddc84, 0xffd23f, 0xb04cff, 0xff4d9d];
-    for (let i = 0; i < 12; i++) {
-      const side = i % 2 ? 1 : -1, s = W.samples[W.roadWrap(W.roadOf(hub.idx), hub.idx + (i - 6) * 9, true)];
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 9, 5), new THREE.MeshStandardMaterial({ color: 0xdddddd }));
-      const x = s.p.x + s.n.x * side * (s.hw + 5), z = s.p.z + s.n.z * side * (s.hw + 5);
-      pole.position.set(x, s.p.y + 4.5, z); g.add(pole);
-      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.1, 3.2, 1.6), new THREE.MeshStandardMaterial({ color: flagColors[i % flagColors.length], side: THREE.DoubleSide }));
-      flag.position.set(x, s.p.y + 7.4, z + 0.8); g.add(flag);
-    }
-    g.add(makeBeam(0xff5a1f, hub.x, hub.y, hub.z, 90));
+    // the gate on the ring road by the Home Garage: where a new game starts
+    const gate = W.samples[W.gate.idx], arch = makeGantry(gate.hw * 2 + 10, 'TURBO TOUR', '#ff5a1f', '#fff', 7.5);
+    arch.position.set(gate.p.x, gate.p.y, gate.p.z); arch.rotation.y = gate.heading; g.add(arch);
 
     // Events: roadside sign, light beam and a glowing start ring on the road
     this.eventRings = [];
@@ -696,6 +699,7 @@ export class Horizon {
     this.hud.hide();
     this.input.setTouchVisible(false);
     this.endDrift(true); this.zone = null;
+    this.street.cancel();
   }
 
   /** Back from an event: car parked at the event marker. */
@@ -709,10 +713,12 @@ export class Horizon {
     this._setupAudio();
     this.input.setTouchVisible(true, 'roam');
     this.prompt = null; this.promptCooldown = 2;
+    this.turfCheck();
   }
 
   /** Fast travel to a marker; the land there is built in steps, with `tick` awaited between them. */
   async travelTo(marker, tick) {
+    this.street.cancel();
     this.placeAt(marker.idx, 4);
     this._updateRoute();
     this.endDrift(true); this.zone = null;
@@ -747,15 +753,12 @@ export class Horizon {
     const accept = this.input.justPressed('Enter') || this.input.justPressed('NumpadEnter') || this.input.justPressed('KeyE') || this._padJust(0);
     if ((this.input.justPressed('KeyM') || this.input.justPressed('Tab') || this._padJust(8))) this.requestMap = true;
     if (this.promptCooldown > 0) this.promptCooldown -= dt;
-    if (accept && this.prompt && this.promptCooldown <= 0) {
-      if (this.prompt.kind === 'event' && (this.prog.guide === 'event' || this.prog.guide === 'race')) this._guideStep('done');
-      this.onEvent(this.prompt);
-      return;
-    }
+    if (accept && this.prompt && this.promptCooldown <= 0) { this.acceptPrompt(); if (this.paused || this.suspended) return; }
 
     const prevIdx = car.trackIdx;
     const prevPos = this.tmp.copy(car.pos);
     const steps = substeps(dt), sdt = dt / steps, env = this.env || (this.env = { track: this.world, live: true });
+    env.live = !this.hold;      // on the line before a boss race: engines running, wheels locked
     let wall = 0;     // the hardest hit of the frame (each step starts its own at 0)
     for (let s = 0; s < steps; s++) {
       car.update(sdt, env);
@@ -764,6 +767,7 @@ export class Horizon {
     }
     car.wallHit = wall;
     this.traffic.update(dt);
+    this.street.update(dt);
     // car-to-car hits: shake and sound scale with the change of speed (ΔV) the hit gave us
     this.crashCd = (this.crashCd || 0) - dt;
     if (car.carHit > 1.5) {
@@ -783,7 +787,10 @@ export class Horizon {
 
     // Effects, camera, sound
     this.fx.setViewport(this.viewport.h * this.renderer.getPixelRatio(), this.camera.fov);
-    this.fx.update([car], dt);
+    const drivers = this.drivers || (this.drivers = []);
+    drivers.length = 0; drivers.push(car);
+    for (const r of this.street.rivals) if (!r.parked) drivers.push(r.car);
+    this.fx.update(drivers, dt);
     if (car.wallHit > 4) { this.camera.userData.shake = Math.min(0.6, car.wallHit * 0.05); this.audio.impact(car.wallHit); }
     updateChaseCamera(this.camera, car, dt, this.tmp2);
     aimSun(this.sun, this.tmp2.copy(car.pos));
@@ -793,7 +800,8 @@ export class Horizon {
       this.audio.updateRoad(this.engine, car.speed, car.offroad || dirt);
       // the traffic nearest the camera
       const e = this.camera.matrixWorld.elements, rl = Math.hypot(e[0], e[2]) || 1;
-      this.audio.updateCrowd(this.traffic.cars.map(t => ({ key: 'tr' + t.id, x: t.pos.x, z: t.pos.z, speedFrac: clamp(t.speed / 50, 0, 1), throttle: 0.4 })),
+      this.audio.updateCrowd([...this.street.rivals.map((r) => ({ key: 'cr' + r.id, x: r.car.pos.x, z: r.car.pos.z, speedFrac: clamp(r.car.speed / r.car.stats.maxSpeed, 0, 1), throttle: r.car.input.throttle })),
+        ...this.traffic.cars.map(t => ({ key: 'tr' + t.id, x: t.pos.x, z: t.pos.z, speedFrac: clamp(t.speed / 50, 0, 1), throttle: 0.4 }))],
         { x: this.camera.position.x, z: this.camera.position.z, rx: e[0] / rl, rz: e[2] / rl });
     }
     for (const ring of this.eventRings) ring.material.opacity = 0.45 + 0.3 * Math.sin(this.time * 3);
@@ -954,6 +962,7 @@ export class Horizon {
     this.addXp(newStars * xpPerStar);
     this.profile.money += newStars * 250;
     this.hud.toast(`+${(newStars * 250).toLocaleString()} cr → wallet`);
+    this.turfCheck();
     this.saveState();
   }
 
@@ -988,6 +997,7 @@ export class Horizon {
       this.audio.impact(6);
       this.hud.popup('BONUS BOARD', `${this.prog.boards.length} / ${this.world.boards.length} found`);
       this.addXp(BOARD_XP);
+      this.turfCheck();
       this.saveState();
     }
   }
@@ -1011,13 +1021,16 @@ export class Horizon {
         if (ex * ex + ez * ez < r * r) this.prompt = m;
       } else if (m.kind === 'garage' && d2 < 9 * 9) this.prompt = m;
     }
+    // someone on the road wants to race, or a boss is waiting (not while a race is on)
+    if (this.street.busy) this.prompt = null;
+    if (!this.prompt && this.street.offer) this.prompt = { kind: 'street', ...this.street.offer };
     // guide: reaching the first event's ring moves the tour on; the last tip times out
     this.guideTimer = (this.guideTimer || 0) + dt;
     if (this.prog.guide === 'event' && this.prompt && this.prompt.kind === 'event') this._guideStep('race');
-    else if (this.prog.guide === 'race' && this.guideTimer > 14) this._guideStep('done');
+    else if ((this.prog.guide === 'race' || this.prog.guide === 'crews') && this.guideTimer > 18) this._guideStep('done');
     if (this.waypoint) {
       const d = Math.hypot(car.pos.x - this.waypoint.x, car.pos.z - this.waypoint.z);
-      if (d < 35) { this.hud.toast(`Arrived: ${this.waypoint.kind === 'custom' ? 'waypoint' : this.waypoint.name}`); this.setWaypoint(null); }
+      if (d < 35 && this.waypoint.kind !== 'street') { this.hud.toast(`Arrived: ${this.waypoint.kind === 'custom' ? 'waypoint' : this.waypoint.name}`); this.setWaypoint(null); }
     }
   }
 
@@ -1033,7 +1046,8 @@ export class Horizon {
       zoneStars: stars(W.zones, 'zones'), zoneTotal: W.zones.length * 3,
       boards: P.boards.length, boardsTotal: W.boards.length,
       distance: P.stats.distance || 0,
-      discovered: P.discovered.length, markers: W.markers.length,
+      discovered: W.markers.filter((m) => P.discovered.includes(m.id)).length, markers: W.markers.length,
+      regions: this.turf.owned().length, regionsTotal: REGION_IDS.length, duels: P.stats.duels || 0,
     };
   }
 
@@ -1044,8 +1058,42 @@ export class Horizon {
     if (m.kind === 'zone') return P.zones[m.id] ? `${fmtSpeed(P.zones[m.id])} avg · ${this._starStr(this._stars(P.zones[m.id], m.stars))}` : 'Not set';
     if (m.kind === 'event') return P.events[m.id] ? `Best finish: P${P.events[m.id]}` : 'Not raced yet';
     if (m.kind === 'series') return this.seriesStatus(m.series).text;
+    if (m.kind === 'boss') return `Beat ${m.crew.boss} and ${this.regionName(m.region)} is yours`;
     if (m.kind === 'garage') return { hq: 'Your cars: switch, paint, upgrade', dealer: 'Browse and buy cars', tuning: 'Upgrade your car' }[m.type];
     return '';
+  }
+
+  // ------------------------------------------------------------ The Takeover
+  regionName(id) { return REGIONS.find((r) => r.id === id).name; }
+
+  /** Say what has just changed on the ground: percentages taken, a boss coming out. */
+  turfCheck() {
+    for (const c of this.turf.changes()) {
+      const name = this.regionName(c.region);
+      if (!c.ready) { if (c.to < 100) this.hud.toast(`${name}: ${c.to}% yours`); continue; }
+      const boss = this.street.bossMarker(c.region);
+      setTimeout(() => {
+        if (this.disposed) return;
+        this.hud.popup(`${c.crew.boss.toUpperCase()} IS OUT`, `The ${c.crew.name}' boss wants to race you for ${name}`, 4.5);
+        this.audio.beep(180, 0.5, 'sawtooth', 0.18);
+        if (!this.waypoint && !this.street.busy) this.setWaypoint(boss);
+      }, 1800);
+    }
+  }
+
+  /** A region has just become yours: its flags change colour. */
+  regionTaken(crew) { this.flags.refresh(); this.turf.changes(); this.hud.regionTimer = 0; return crew; }
+
+  /** Markers for the map and the radar: the world's own and the bosses who are out. */
+  markers() { return [...this.world.markers, ...this.street.bosses()]; }
+
+  /** Enter, or a tap on the prompt. */
+  acceptPrompt() {
+    const m = this.prompt;
+    if (!m) return;
+    if (m.kind === 'street') { this.promptCooldown = 0.6; this.prompt = null; this.street.accept(); return; }
+    if (m.kind === 'event' && (this.prog.guide === 'event' || this.prog.guide === 'race')) this._guideStep('done');
+    this.onEvent(m);
   }
 
   /** A championship's state for prompts and the map: { text, locked, next }. */
@@ -1111,6 +1159,9 @@ export class Horizon {
 
   dispose() {
     this.audio.stopEngines();
+    this.disposed = true;
+    this.street.dispose();
+    this.flags.dispose();
     this.hud.dispose();
     this.fx.dispose();
     this.input.setTouchVisible(false);

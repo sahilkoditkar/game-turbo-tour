@@ -73,6 +73,7 @@ export const settingsScreens = {
     return `
       ${field('Speed in', choice('units', s.units, [['kmh', 'km/h'], ['mph', 'mph']]))}
       ${field('Motion', choice('motion', s.motion, [['auto', 'Same as my device'], ['reduced', 'Reduced'], ['full', 'Full']]), 'Reduced stops the camera widening and leaning with speed, and the menu animations.')}
+      ${field('Street events', choice('street', s.street, [['often', 'Often'], ['sometimes', 'Now and then'], ['off', 'Off']]), 'How often crews come after you on the island. Off leaves the roads quiet; you can still challenge crew cars yourself.')}
       ${field('Camera shake', choice('shake', s.shake, ON_OFF))}
       <div class="field"><label for="f-hud">Size of the driving display <b data-out="hudScale">${Math.round(s.hudScale * 100)}%</b></label><input id="f-hud" type="range" min="0.75" max="1.5" step="0.05" value="${s.hudScale}" data-range="hudScale"></div>
       ${field('High contrast', choice('contrast', s.contrast, ON_OFF), 'Solid panels behind the driving display and the menus.')}`;

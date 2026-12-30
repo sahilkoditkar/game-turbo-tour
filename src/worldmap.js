@@ -4,6 +4,8 @@ import { esc } from './dom.js';
 import { fbm, smoothstep, mulberry32, coastDist, coastline, coastPointAt } from './world.js';
 import { WORLD_HALF, REGIONS, CITY, COAST } from './worlddef.js';
 import { PROP_MAP_COLORS } from './props.js';
+import { CREWS, YOU, BOSS_PRIZE, crewOf, cssColor, drawEmblem } from './takeover.js';
+import { getCar } from './data.js';
 
 /** The terrain layer covers the whole island, its headlands and a margin of sea. */
 export const MAP_EXTENT = WORLD_HALF + 600;
@@ -18,7 +20,7 @@ export const ROAD_STYLE = {
 const ROAD_ORDER = ['dirt', 'lane', 'street', 'road', 'highway'];
 export const ROUTE_COLOR = '#c45bff';
 
-export const MARKER_COLORS = { hub: '#ffd23f', event: '#ff5a1f', stage: '#2fcf78', trap: '#2f7bff', drift: '#b04cff', zone: '#00c2e8', board: '#3ddc84', custom: '#ffd23f', series: '#e8b923', garage: '#14b8a6', dealer: '#0ea5e9', tuning: '#f97316' };
+export const MARKER_COLORS = { event: '#ff5a1f', stage: '#2fcf78', trap: '#2f7bff', drift: '#b04cff', zone: '#00c2e8', board: '#3ddc84', custom: '#ffd23f', series: '#e8b923', garage: '#14b8a6', dealer: '#0ea5e9', tuning: '#f97316' };
 export const markerCategory = (m) => m.kind === 'event' ? (m.track.kind === 'stage' ? 'stage' : 'event') : m.kind === 'garage' ? (m.type === 'hq' || !m.type ? 'garage' : m.type) : m.kind;
 
 // ------------------------------------------------------------------ Terrain layer
@@ -196,7 +198,7 @@ export function strokeRoute(ctx, world, idxs, scale, widthPx = 6) {
  */
 export function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
   const cat = m.kind === 'board' ? 'board' : m.kind === 'custom' ? 'custom' : markerCategory(m);
-  const color = MARKER_COLORS[cat];
+  const color = m.crew ? cssColor(m.crew.color) : MARKER_COLORS[cat];
   ctx.save();
   ctx.translate(x, y);
   if (state.selected || state.hover) {
@@ -214,7 +216,7 @@ export function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
     ctx.restore();
     return;
   }
-  const R = cat === 'hub' || cat === 'series' || cat === 'garage' || cat === 'dealer' || cat === 'tuning' ? r * 1.25 : r;
+  const R = cat === 'series' || cat === 'boss' || cat === 'garage' || cat === 'dealer' || cat === 'tuning' ? r * 1.25 : r;
   ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1;
   ctx.fillStyle = color;
   ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
@@ -223,11 +225,8 @@ export function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
   ctx.stroke();
   ctx.fillStyle = '#fff'; ctx.strokeStyle = '#fff';
   const g = R * 0.55;
-  if (cat === 'hub') {
-    ctx.beginPath();
-    for (let i = 0; i < 10; i++) { const rr = i % 2 ? g * 0.45 : g * 1.05, a = -Math.PI / 2 + i * Math.PI / 5; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
-    ctx.closePath(); ctx.fillStyle = '#5a3d00'; ctx.fill();
-  } else if (cat === 'series') {
+  if (cat === 'boss') drawEmblem(ctx, m.crew.id, 0, 0, R * 0.62, '#12151c');
+  else if (cat === 'series') {
     // trophy
     ctx.beginPath(); ctx.moveTo(-g * 0.75, -g * 0.85); ctx.lineTo(g * 0.75, -g * 0.85); ctx.lineTo(g * 0.55, -g * 0.05);
     ctx.quadraticCurveTo(0, g * 0.35, -g * 0.55, -g * 0.05); ctx.closePath(); ctx.fill();
@@ -342,6 +341,30 @@ export function drawPlayerArrow(ctx, x, y, angle, size = 10, pulse = 0) {
   ctx.restore();
 }
 
+/** Six colours over the land: each region in the colour of whoever holds it, with a line where two meet. */
+export function turfLayer(world, turf) {
+  const G = 420, key = CREWS.map((c) => +turf.owns(c.region)).join('');
+  if (world._turfKey === key) return world._turfLayer;
+  if (!world._turfIds) {
+    const ids = world._turfIds = new Int8Array(G * G), step = (MAP_EXTENT * 2) / G;
+    for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+      const x = -MAP_EXTENT + (i + 0.5) * step, z = -MAP_EXTENT + (j + 0.5) * step;
+      ids[j * G + i] = coastDist(x, z) < 4 ? -1 : CREWS.findIndex((c) => c.region === world.regionAt(x, z).id);
+    }
+  }
+  const ids = world._turfIds, c = document.createElement('canvas'); c.width = c.height = G;
+  const ctx = c.getContext('2d'), img = ctx.createImageData(G, G);
+  for (let k = 0; k < G * G; k++) {
+    const id = ids[k];
+    if (id < 0) continue;
+    const hex = turf.colorOf(CREWS[id].region), edge = [1, -1, G, -G].some((d) => ids[k + d] >= 0 && ids[k + d] !== id);
+    img.data[k * 4] = hex >> 16; img.data[k * 4 + 1] = (hex >> 8) & 255; img.data[k * 4 + 2] = hex & 255; img.data[k * 4 + 3] = edge ? 200 : 62;
+  }
+  ctx.putImageData(img, 0, 0);
+  world._turfKey = key;
+  return (world._turfLayer = c);
+}
+
 /** Name label positions along each road: every ~1.4 km, plus one for short roads. */
 function roadLabelSpots(world) {
   if (world._labelSpots) return world._labelSpots;
@@ -364,7 +387,7 @@ function roadLabelSpots(world) {
 
 // ------------------------------------------------------------------ Map screen
 const FILTERS = [
-  { id: 'series', label: 'Championships' }, { id: 'garage', label: 'Festival HQ' }, { id: 'dealer', label: 'Dealership' }, { id: 'tuning', label: 'Tuning shops' },
+  { id: 'series', label: 'Championships' }, { id: 'garage', label: 'Home Garage' }, { id: 'dealer', label: 'Dealership' }, { id: 'tuning', label: 'Tuning shops' },
   { id: 'event', label: 'Circuits' }, { id: 'stage', label: 'Stages' }, { id: 'trap', label: 'Speed traps' },
   { id: 'drift', label: 'Drift zones' }, { id: 'zone', label: 'Speed zones' }, { id: 'board', label: 'Bonus boards' },
 ];
@@ -417,6 +440,8 @@ export class WorldMap {
           <details class="hzmap-card hzmap-progress">
             <summary>Progress</summary>
             <div class="hz-stats">
+              <div><span>Regions taken</span><b>${stars(sum.regions, sum.regionsTotal)}</b></div>
+              <div><span>Street duels won</span><b>${sum.duels}</b></div>
               <div><span>Events raced</span><b>${stars(sum.events, sum.eventsTotal)}</b></div>
               <div><span>Speed traps</span><b>${stars(sum.trapStars, sum.trapTotal)} ★</b></div>
               <div><span>Drift zones</span><b>${stars(sum.driftStars, sum.driftTotal)} ★</b></div>
@@ -598,9 +623,9 @@ export class WorldMap {
   // ------------------------------------------------------------ Picking & selection
   _visibleMarkers() {
     const W = this.world, out = [];
-    for (const m of W.markers) {
+    for (const m of this.hz.markers()) {
       const cat = markerCategory(m);
-      if (cat !== 'hub' && this.filters[cat] === false) continue;
+      if (this.filters[cat] === false) continue;
       out.push(m);
     }
     if (this.filters.board) for (const b of W.boards) if (!this.hz.prog.boards.includes(b.id)) out.push(b);
@@ -656,7 +681,7 @@ export class WorldMap {
     this.app.fastTravel(m);
   }
 
-  _discovered(m) { return m.kind === 'hub' || this.hz.prog.discovered.includes(m.id); }
+  _discovered(m) { return m.kind === 'boss' || this.hz.prog.discovered.includes(m.id); }
   _canTravel(m) { return m.kind !== 'board' && m.kind !== 'custom' && this._discovered(m); }
 
   _updateHover() {
@@ -683,8 +708,8 @@ export class WorldMap {
 
   _kindName(m) {
     return {
-      hub: 'Festival hub', trap: 'Speed trap', drift: 'Drift zone', zone: 'Speed zone', board: 'Bonus board', custom: m.name,
-      series: 'Championship', garage: { hq: 'Garage · switch car, paint, upgrade', dealer: 'Dealership · buy cars', tuning: 'Tuning shop · upgrades' }[m.type] || 'Garage',
+      trap: 'Speed trap', drift: 'Drift zone', zone: 'Speed zone', board: 'Bonus board', custom: m.name,
+      series: 'Championship', boss: m.crew && `Boss of the ${m.crew.name}`, garage: { hq: 'Garage · switch car, paint, upgrade', dealer: 'Dealership · buy cars', tuning: 'Tuning shop · upgrades' }[m.type] || 'Garage',
       event: m.track ? (m.track.kind === 'stage' ? 'Point-to-point stage' : 'Circuit race') : 'Event',
     }[m.kind];
   }
@@ -704,7 +729,8 @@ export class WorldMap {
     const travel = this._canTravel(m);
     const title = m.kind === 'custom' ? 'Custom waypoint' : m.name;
     const sub = m.kind === 'custom' ? `${m.name} · ${region}` : `${this._kindName(m)} · ${region}`;
-    const extra = m.kind === 'event' ? `${esc(m.track.desc)}<br>${m.track.open ? 'Stage' : m.laps + ' laps'} · ${m.ai} rivals`
+    const extra = m.kind === 'boss' ? `“${esc(m.crew.dare)}”<br>Win: the region, their ${esc(getCar(m.crew.bossCar).name)} and ${BOSS_PRIZE.toLocaleString()} cr`
+      : m.kind === 'event' ? `${esc(m.track.desc)}<br>${m.track.open ? 'Stage' : m.laps + ' laps'} · ${m.ai} rivals`
       : m.kind === 'series' ? (() => { const st = hz.seriesStatus(m.series); return st.next ? `${st.text} · next: ${st.nextName}` : st.text; })() : '';
     box.innerHTML = `
       <div class="hzmap-sel-head"><canvas width="56" height="56"></canvas><div><h4>${esc(title)}</h4><div class="meta">${esc(sub)}</div></div></div>
@@ -777,6 +803,8 @@ export class WorldMap {
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (this.w / 2 - v.x * s), dpr * (this.h / 2 - v.z * s));
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(this.terrain, -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
+    // whose ground it is: a wash of each crew's colour, yours where you have won
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(turfLayer(W, this.hz.turf), -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
     const tl = this.toWorld(-40, -40), br = this.toWorld(this.w + 40, this.h + 40);
     const view = { x0: tl.x, z0: tl.z, x1: br.x, z1: br.z };
     // city squares, then the blocks
@@ -826,9 +854,19 @@ export class WorldMap {
         ctx.font = `800 ${fs}px Segoe UI, Arial`;
         const text = r.name.toUpperCase().split('').join(' ');
         const tw = ctx.measureText(text).width;
-        boxes.push({ x: p.x, y: p.y, w: tw + 20, h: fs + 10 });
         ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(10,14,22,0.7)'; ctx.strokeText(text, p.x, p.y);
         ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillText(text, p.x, p.y);
+        // under it: who runs it and how much of it is yours
+        const turf = this.hz.turf, mine = turf.owns(r.id), crew = crewOf(r.id), who = mine ? YOU : crew, pct = turf.percent(r.id);
+        const line = mine ? 'YOURS' : `${crew.name} · ${pct}%`;
+        ctx.font = '800 12px Segoe UI, Arial';
+        const lw = ctx.measureText(line).width + 34, y = p.y + fs * 0.5 + 15, x0 = p.x - lw / 2;
+        ctx.fillStyle = 'rgba(12,15,22,0.86)'; ctx.beginPath(); ctx.roundRect(x0, y - 11, lw, 22, 11); ctx.fill();
+        ctx.fillStyle = cssColor(who.color); ctx.beginPath(); ctx.arc(x0 + 11, y, 9, 0, 7); ctx.fill();
+        drawEmblem(ctx, who.id, x0 + 11, y, 5.6, '#12151c');
+        if (!mine) { ctx.fillStyle = cssColor(who.color); ctx.fillRect(x0 + 25, y + 7, (lw - 34) * pct / 100, 2); }
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(line, x0 + 25, y - 0.5); ctx.textAlign = 'center';
+        boxes.push({ x: p.x, y: p.y + 14, w: Math.max(tw, lw) + 20, h: fs + 42 });
       }
       ctx.restore();
     }

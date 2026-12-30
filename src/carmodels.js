@@ -21,6 +21,12 @@ function template(shape, quality) {
   return TEMPLATES.get(key);
 }
 
+/** Build the models of these shapes ahead of time, a car per step, with `tick(share done)` awaited between them. */
+export async function warmModels(shapes, quality, tick) {
+  const list = [...new Set(shapes)];
+  for (let i = 0; i < list.length; i++) { template(list[i], quality); liteGeometry(list[i]); await tick((i + 1) / list.length); }
+}
+
 function numberTexture(n, plate) {
   const c = document.createElement('canvas');
   c.width = 256; c.height = plate ? 160 : 256;

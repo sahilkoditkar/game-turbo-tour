@@ -3,6 +3,7 @@
 import { levelForXp, CITY } from './worlddef.js';
 import { esc, setText, setClass, setFill } from './dom.js';
 import { speedNum, speedUnit } from './format.js';
+import { crewOf, cssColor, drawEmblem, YOU } from './takeover.js';
 import { keyLabel } from './input.js';
 import { terrainLayer, MAP_EXTENT, ROAD_STYLE, ROUTE_COLOR, MARKER_COLORS, stampMarker, drawPin, drawPlayerArrow, drawPropFootprints } from './worldmap.js';
 
@@ -39,6 +40,7 @@ export class HorizonHUD {
         <div class="hz-mode">TURBO TOUR</div>
         <div class="hz-region">—</div>
         <div class="hz-road"></div>
+        <div class="hz-turf"><canvas width="44" height="44"></canvas><div><b></b><span class="bar"><i></i></span></div></div>
       </div>
       <div class="hz-top-right">
         <div class="hz-level">LEVEL <b>1</b></div>
@@ -50,26 +52,29 @@ export class HorizonHUD {
         <div class="speed"><b>0</b><small>${speedUnit()}</small></div>
         <div class="gear-bar"><i></i></div>
       </div>
-      <div class="hz-radarbox"><canvas class="hz-radar"></canvas><div class="hz-radarcap"><b class="hz-capregion"></b><span class="hz-caproad"></span></div></div>
+      <div class="hz-radarbox"><canvas class="hz-radar"></canvas><div class="hz-radarcap"><b class="hz-capregion"></b><span class="hz-capturf"></span><span class="hz-caproad"></span></div></div>
       <div class="hz-waypoint hidden"><span class="turn"></span><div><div class="instr"></div><div class="info"><b></b> · <span class="name"></span></div></div></div>
       <div class="hz-prompt hidden"></div>
       <div class="hz-guide hidden"><div><b></b><span></span></div><button type="button" class="small ghost">Skip tour</button></div>
+      <div class="hz-job hidden" role="status"><canvas width="72" height="72"></canvas><div class="body"><b></b><span class="text"></span><span class="bar"><i></i></span></div><div class="val"></div></div>
       <div class="hz-live hidden"><div class="label"></div><div class="score"></div></div>
       <div class="msg"><span class="main"></span><span class="sub"></span></div>
       <div class="hz-toasts"></div>
       <button class="hz-mapbtn">MAP</button>
       <div class="hz-hint"><kbd>M</kbd> map · <kbd>${esc(keyLabel(this.hz.input.schemes.wasd.reset[0]))}</kbd> back to the road · <kbd>C</kbd> camera · <kbd>Esc</kbd> pause</div>`;
     // Touch and mouse: tapping the prompt starts the event, the MAP button opens the map.
-    this.el.querySelector('.hz-prompt').addEventListener('click', () => { if (this.hz.prompt && this.hz.promptCooldown <= 0) this.hz.onEvent(this.hz.prompt); });
+    this.el.querySelector('.hz-prompt').addEventListener('click', () => { if (this.hz.prompt && this.hz.promptCooldown <= 0) this.hz.acceptPrompt(); });
     this.el.querySelector('.hz-mapbtn').addEventListener('click', () => { this.hz.requestMap = true; });
     this.el.querySelector('.hz-guide button').addEventListener('click', () => this.hz.skipGuide());
-    this.promptHtml = null; this.turn = null; this.quiet = undefined; this.sizeIn = 0; this.size = null;   // new elements: nothing written to them yet
+    this.promptHtml = null; this.turn = null; this.turfWho = this.jobWho = null; this.quiet = undefined; this.sizeIn = 0; this.size = null;   // new elements: nothing written to them yet
     const q = (s) => this.el.querySelector(s);
     this.q = {
       region: q('.hz-region'), road: q('.hz-road'), capRegion: q('.hz-capregion'), capRoad: q('.hz-caproad'), level: q('.hz-level b'), xp: q('.hz-xpbar i'), money: q('.hz-money'),
       speed: q('.speed b'), bar: q('.gear-bar i'), radar: q('.hz-radar'), wp: q('.hz-waypoint'), wpTurn: q('.hz-waypoint .turn'), wpInstr: q('.hz-waypoint .instr'), wpDist: q('.hz-waypoint .info b'), wpName: q('.hz-waypoint .name'),
       prompt: q('.hz-prompt'), live: q('.hz-live'), liveLabel: q('.hz-live .label'), liveScore: q('.hz-live .score'),
       msg: q('.msg'), msgMain: q('.msg .main'), msgSub: q('.msg .sub'), toasts: q('.hz-toasts'),
+      turf: q('.hz-turf'), turfIcon: q('.hz-turf canvas'), turfText: q('.hz-turf b'), turfBar: q('.hz-turf i'), capTurf: q('.hz-capturf'),
+      job: q('.hz-job'), jobIcon: q('.hz-job canvas'), jobTitle: q('.hz-job b'), jobText: q('.hz-job .text'), jobBar: q('.hz-job .bar'), jobFill: q('.hz-job .bar i'), jobVal: q('.hz-job .val'),
       topRight: q('.hz-top-right'), xptext: q('.hz-xptext'), guide: q('.hz-guide'), guideTitle: q('.hz-guide b'), guideText: q('.hz-guide span'), gain: q('.hz-gain'),
     };
     this.regionTimer = 0;
@@ -78,10 +83,41 @@ export class HorizonHUD {
   hide() { this.layer.classList.add('hidden'); }
   layout() { /* single viewport */ }
 
-  popup(main, sub = '') {
+  popup(main, sub = '', secs = 2.6) {
     this.q.msgMain.textContent = main; this.q.msgSub.textContent = sub;
     this.q.msg.classList.add('show');
-    this.msgTimer = 2.6;
+    this.msgTimer = secs;
+  }
+
+  /** Who runs the region you are in and how much of it is yours; said out loud as you cross into it. */
+  _turf(reg) {
+    const q = this.q, turf = this.hz.turf, crew = crewOf(reg.id), mine = turf.owns(reg.id), pct = turf.percent(reg.id), who = mine ? YOU : crew;
+    const line = mine ? 'Your ground' : pct >= 100 ? `${crew.boss} is waiting for you` : `${crew.name} · ${pct}% yours`;
+    setText(q.turfText, line); setText(q.capTurf, mine ? 'yours' : `${pct}%`); setFill(q.turfBar, pct / 100);
+    if (this.turfWho !== who) {
+      this.turfWho = who;
+      q.turf.style.setProperty('--crew', cssColor(who.color)); q.capTurf.style.color = cssColor(who.color);
+      paintEmblem(q.turfIcon, who);
+    }
+    // on the second look in a row, so driving along a border does not repeat it
+    if (reg.id === this.regionSeen && reg.id !== this.regionSaid) {
+      const first = this.regionSaid === undefined;
+      this.regionSaid = reg.id;
+      if (!first && this.msgTimer <= 0 && !this.hz.street.card) this.popup(reg.name, mine ? 'Your ground' : pct >= 100 ? line : `${crew.name} run this · ${pct}% yours`);
+    }
+    this.regionSeen = reg.id;
+  }
+
+  /** The card for what is going on: a duel, a chase, a cash drop, and how it ended. */
+  _job(c) {
+    const q = this.q;
+    setClass(q.job, 'hidden', !c);
+    if (!c) return;
+    if (this.jobWho !== c.crew) { this.jobWho = c.crew; q.job.style.setProperty('--crew', cssColor(c.crew.color)); paintEmblem(q.jobIcon, c.crew); }
+    setText(q.jobTitle, c.title); setText(q.jobText, c.text); setText(q.jobVal, c.value);
+    setClass(q.jobBar, 'hidden', c.bar === null);
+    if (c.bar !== null) setFill(q.jobFill, c.bar);
+    setClass(q.job, 'hot', c.hot); setClass(q.job, 'good', c.good);
   }
 
   toast(text) {
@@ -104,6 +140,7 @@ export class HorizonHUD {
       this.regionTimer = 0.5;
       const reg = W.regionAt(car.pos.x, car.pos.z);
       setText(q.region, reg.name); setText(q.capRegion, reg.name);
+      this._turf(reg);
       const s = W.samples[car.trackIdx];
       const onRoad = Math.abs(W.lateral(car.pos, car.trackIdx)) < s.hw + 3;
       const roadName = onRoad ? W.roadOf(car.trackIdx).name : (car.offroad ? 'off-road' : '');
@@ -157,7 +194,9 @@ export class HorizonHUD {
       const touch = document.body.classList.contains('touch-ui');
       const key = touch ? '<kbd class="tap">Tap</kbd>' : '<kbd>Enter</kbd>';
       let html;
-      if (e.kind === 'garage') html = e.type === 'dealer' ? `${key} Browse cars at <b>${esc(e.name)}</b> · buy and drive away`
+      if (e.kind === 'street') html = e.boss ? `${key} ${e.again ? 'Race' : 'Take on'} <b>${esc(e.name)}</b>${e.again ? ' again' : ` for ${esc(hz.regionName(e.crew.region))}`}`
+        : e.traffic ? `${key} Challenge the <b>${esc(e.name)}</b> car` : `${key} Race <b>${esc(e.name)}</b>`;
+      else if (e.kind === 'garage') html = e.type === 'dealer' ? `${key} Browse cars at <b>${esc(e.name)}</b> · buy and drive away`
         : e.type === 'tuning' ? `${key} Upgrade your car at <b>${esc(e.name)}</b>`
         : `${key} Open the garage at <b>${esc(e.name)}</b> · switch car, paint, upgrade`;
       else if (e.kind === 'series') {
@@ -168,7 +207,8 @@ export class HorizonHUD {
       if (this.promptHtml !== html) { this.promptHtml = html; q.prompt.innerHTML = html; }
     } else setClass(q.prompt, 'hidden', true);
     setClass(this.el, 'has-prompt', hz.prompt);
-    setClass(this.el, 'has-zone', this.live || this.msgTimer > 0);
+    setClass(this.el, 'has-zone', this.live || this.msgTimer > 0 || hz.street.card);
+    this._job(hz.street.card);
 
     // Live zone score
     setClass(q.live, 'hidden', !this.live);
@@ -310,19 +350,27 @@ export class HorizonHUD {
     for (const t of hz.traffic.cars) {
       const p = toR(t.pos.x, t.pos.z);
       if (!inside(p)) continue;
-      ctx.fillStyle = 'rgba(255,255,255,0.95)'; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1;
+      ctx.fillStyle = t.crew ? cssColor(t.crew.color) : 'rgba(255,255,255,0.95)'; ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
-    for (const m of W.markers) {
+    for (const m of [...W.markers, ...hz.street.bosses()]) {
       if (Math.abs(m.x - car.pos.x) > this.radarSpan * 1.6 || Math.abs(m.z - car.pos.z) > this.radarSpan * 1.6) continue;
       const p = toR(m.x, m.z);
       const done = m.kind === 'event' ? !!hz.prog.events[m.id] : false;
-      if (inside(p, 6)) stampMarker(ctx, p.x, p.y, m, { done, locked: m.kind !== 'hub' && !hz.prog.discovered.includes(m.id) }, 7.5, dpr);
-      else if (m.kind === 'event' || m.kind === 'hub' || m.kind === 'series' || m.kind === 'garage') {
+      if (inside(p, 6)) stampMarker(ctx, p.x, p.y, m, { done, locked: m.kind !== 'boss' && !hz.prog.discovered.includes(m.id) }, 7.5, dpr);
+      else if (m.kind === 'event' || m.kind === 'series' || m.kind === 'garage' || m.kind === 'boss') {
         // nearby events peek in at the edge, like the games' radar blips
         const d = Math.hypot(m.x - car.pos.x, m.z - car.pos.z);
         if (d < this.radarSpan * 1.6) { const e = this._edge(cx, cy, p, inset); ctx.globalAlpha = 0.75; stampMarker(ctx, e.x, e.y, m, {}, 5.5, dpr); ctx.globalAlpha = 1; }
       }
+    }
+    // crew drivers in their colours, at the rim when they are further off
+    for (const r of hz.street.rivals) {
+      if (r.parked || r.leaving > 3) continue;
+      let p = toR(r.car.pos.x, r.car.pos.z);
+      if (!inside(p, 8)) p = this._edge(cx, cy, p, inset);
+      ctx.fillStyle = cssColor(r.crew.color); ctx.strokeStyle = '#10131a'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     // waypoint: pin, or clamped to the edge with its distance
     if (hz.waypoint) {
@@ -393,4 +441,12 @@ export class HorizonHUD {
     this.center.innerHTML = '';
     this.el.innerHTML = '';
   }
+}
+
+/** An emblem on a small round badge in its crew's colour. */
+function paintEmblem(canvas, who) {
+  const x = canvas.getContext('2d'), r = canvas.width / 2;
+  x.clearRect(0, 0, r * 2, r * 2);
+  x.fillStyle = cssColor(who.color); x.beginPath(); x.arc(r, r, r, 0, 7); x.fill();
+  drawEmblem(x, who.id, r, r, r * 0.6, '#12151c');
 }

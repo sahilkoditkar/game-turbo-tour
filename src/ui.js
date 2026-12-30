@@ -2,7 +2,8 @@ import { getTrack } from './tracks.js';
 import { CARS, SERIES, UPGRADES, PLAYER_COLORS, PAINT_NAMES, PAINT_COST, getCar, getSeries, effectiveStats } from './data.js';
 import { connectedPads } from './input.js';
 import { seriesState, seriesLock, standings, canBuyUpgrade, paintOf, setPaint } from './career.js';
-import { levelForXp } from './worlddef.js';
+import { levelForXp, REGIONS } from './worlddef.js';
+import { YOU, BOSS_PRIZE, cssColor, drawEmblem, turfRows } from './takeover.js';
 import { fmtTime, ordinal as ORD } from './format.js';
 import { esc } from './dom.js';
 import { hex, money, dot } from './widgets.js';
@@ -207,11 +208,11 @@ export class UI {
       <div class="mm">
         <div class="mm-head">
           <h1 class="logo">TURBO <span>TOUR</span></h1>
-          ${started ? this._walletBar() : '<p class="mm-lead">An island to race, drift and explore. Win events, buy cars, take four championships.</p>'}
+          ${started ? this._walletBar() : '<p class="mm-lead">Six crews run this island. Race them, take their ground, beat their bosses, keep their cars.</p>'}
         </div>
         <nav class="menu" aria-label="Main menu">
           <button type="button" class="primary big" data-start data-focus><span>${started ? 'Continue' : 'Play'}<small>${started ? 'Back to the island' : 'Open-world career'}</small></span></button>
-          ${started ? '<button type="button" data-go="career">Career <span class="hint">Car, championships, progress</span></button>' : ''}
+          ${started ? '<button type="button" data-go="career">Career <span class="hint">The Takeover, your car, championships</span></button>' : ''}
           <div class="menu-label">Arcade <span>all cars unlocked, no rewards</span></div>
           <button type="button" data-go="quick">Quick Race <span class="hint">You against the AI</span></button>
           ${phone ? '' : `<button type="button" data-go="split">Split Screen <span class="hint">${splitHint}</span></button>`}
@@ -288,7 +289,7 @@ export class UI {
           </div>
           <div class="card"><h4>Standings</h4>${st.event > 0 ? this._standingsTable(id, 8) : '<div class="meta">No rounds raced yet.</div>'}</div>
         </div>
-        <div class="meta" style="margin-top:12px">Driving: <b>${car.name}</b> · change car or upgrade at Festival HQ (pause → Go to garage)</div>
+        <div class="meta" style="margin-top:12px">Driving: <b>${car.name}</b> · change car or upgrade at the Home Garage (pause → Go to garage)</div>
         <div class="row end" style="margin-top:16px">
           <button type="button" class="ghost" data-close>Close <kbd>Esc</kbd></button>
           ${st.complete ? '<button type="button" data-restart>Replay series</button>' : ''}
@@ -313,7 +314,7 @@ export class UI {
    * A garage in the world, drawn over its 3D room (opts.stage, a GarageStage): the car on a
    * turntable, a side panel and a strip of cars along the bottom. opts.mode:
    *  'dealer' (Turbo Motors: every car, pick a colour, buy; a new car is the one you drive away in),
-   *  'hq'     (Festival HQ: your own cars only: switch car, paint, upgrades; no buying),
+   *  'hq'     (the Home Garage: your own cars only: switch car, paint, upgrades; no buying),
    *  'tuning' (upgrades for the car you came in).
    * opts.onClose drives away.
    */
@@ -324,13 +325,13 @@ export class UI {
     const eyebrow = { hq: 'Garage', dealer: 'Dealership', tuning: 'Tuning shop' }[mode];
     const elsewhere = {
       hq: 'New cars are sold at Turbo Motors in Turbo City. Tuning shops do upgrades too.',
-      dealer: 'Paint, switch cars and upgrade at Festival HQ · upgrades at any tuning shop.',
-      tuning: 'Switch cars and paint at Festival HQ · buy new cars at Turbo Motors.',
+      dealer: 'Paint, switch cars and upgrade at the Home Garage · upgrades at any tuning shop.',
+      tuning: 'Switch cars and paint at the Home Garage · buy new cars at Turbo Motors.',
     }[mode];
-    // what the strip offers: the dealer every car, Festival HQ the ones you own, a tuning shop the one you came in
+    // what the strip offers: the dealer every car, the Home Garage the ones you own, a tuning shop the one you came in
     const listFor = () => mode === 'dealer' ? CARS : mode === 'hq' ? CARS.filter(c => p.cars.includes(c.id)) : [getCar(p.selected)];
     const st = { carId: p.selected, preview: {} };
-    // st.preview: a colour tried on the turntable (dealer: the one you'll buy in; Festival HQ: not paid for until you respray)
+    // st.preview: a colour tried on the turntable (dealer: the one you'll buy in; Home Garage: not paid for until you respray)
     const paintFor = (c) => st.preview[c.id] ?? (p.cars.includes(c.id) ? paintOf(p, c.id) : c.paint);
     const pips = (lvl, max) => `<span class="gx-pips">${Array.from({ length: max }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('')}</span>`;
     const chips = (active, attr) => `<div class="chips gx-paint">${PLAYER_COLORS.map((c, ci) => `<button type="button" class="swatch ${active === ci ? 'active' : ''}" ${attr}="${ci}" style="background:${hex(c)}" title="${PAINT_NAMES[ci]}" aria-label="${PAINT_NAMES[ci]}" aria-pressed="${active === ci}"></button>`).join('')}</div>`;
@@ -354,7 +355,7 @@ export class UI {
       let section = '';
       if (mode === 'dealer') {
         section = owned
-          ? `<div class="gx-note">${driving ? 'You are driving this one.' : 'In your garage. Switch to it at Festival HQ.'}</div>`
+          ? `<div class="gx-note">${driving ? 'You are driving this one.' : 'In your garage. Switch to it at the Home Garage.'}</div>`
           : `<h3>Colour · <span class="gx-pname">${PAINT_NAMES[paint]}</span></h3>${chips(paint, 'data-preview')}
              <button type="button" class="primary gx-buy" data-buy="${car.id}" ${p.money < car.price ? 'disabled' : ''}>Buy · ${money(car.price)}</button>
              ${p.money < car.price ? `<div class="gx-note">You need ${money(car.price - p.money)} more. Win events and championships to earn it.</div>` : ''}`;
@@ -381,7 +382,7 @@ export class UI {
       this.show(`
         <div class="gx gx-${mode}">
           <div class="gx-top">
-            <div><div class="meta eyebrow">${eyebrow}</div><h2>${opts.name || 'Festival HQ'}</h2></div>
+            <div><div class="meta eyebrow">${eyebrow}</div><h2>${opts.name || 'Home Garage'}</h2></div>
             <div class="gx-wallet"><div class="money">${money(p.money)}</div><div class="meta">your wallet</div></div>
           </div>
           <div class="gx-side">
@@ -401,7 +402,7 @@ export class UI {
       const on = this.el.querySelector('.gx-car.on');
       if (on) on.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       this._frameGarageCar(stage);
-      // changing car at Festival HQ drops any colour you were only trying (nothing was paid)
+      // changing car at the Home Garage drops any colour you were only trying (nothing was paid)
       const goTo = (id) => { if (mode === 'hq') st.preview = {}; st.carId = id; render(); };
       const step = (d) => { const i = list.findIndex(c => c.id === st.carId); goTo(list[(i + d + list.length) % list.length].id); };
       const keys = (e) => {
@@ -477,7 +478,7 @@ export class UI {
         <h2>Paused</h2>
         <div class="menu pause-menu">
           <button type="button" class="primary" data-resume data-focus>Resume</button>
-          ${roaming ? '<button type="button" data-map>Map <span class="hint">Waypoints, fast travel, progress</span></button><button type="button" data-garage>Go to garage <span class="hint">Cars, upgrades and paint at Festival HQ</span></button>' : '<button type="button" data-restart>Restart race</button>'}
+          ${roaming ? '<button type="button" data-map>Map <span class="hint">Waypoints, fast travel, progress</span></button><button type="button" data-garage>Go to garage <span class="hint">Cars, upgrades and paint at the Home Garage</span></button>' : '<button type="button" data-restart>Restart race</button>'}
           ${app.input.touchVisible ? '<button type="button" data-touchset>Touch controls <span class="hint">Slide, wheel, tilt or two thumbs</span></button>' : ''}
           <button type="button" data-settings>Settings</button>
           ${inEvent ? '<button type="button" data-quit>Back to the island <span class="hint">No result, no reward</span></button>' : roaming ? '<button type="button" data-quit-roam>Quit to menu <span class="hint">Your place is saved</span></button>' : '<button type="button" data-quit>Quit to menu</button>'}
@@ -503,12 +504,13 @@ export class UI {
       <div class="panel">
         <div class="row between"><h2>Career</h2><button type="button" class="small ghost" data-back>← Back</button></div>
         ${this._walletBar()}
+        ${this._turfTiles(hz, 'The Takeover')}
         <div class="grid-2">
           <div class="card">
             <h4>${esc(car.name)}</h4>
             <div class="meta">${esc(car.desc)}</div>
             ${this._statBars(effectiveStats(car, p.upgrades[car.id] || {}))}
-            <div class="meta">Turbo Motors in Turbo City sells cars. Festival HQ switches, paints and upgrades them.</div>
+            <div class="meta">Turbo Motors in Turbo City sells cars. The Home Garage switches, paints and upgrades them.</div>
           </div>
           <div class="card">
             <h4>Championships</h4>
@@ -523,13 +525,46 @@ export class UI {
           </div>
         </div>
         <div class="row end" style="margin-top:18px">
-          ${hz.pos ? '<button type="button" data-fresh>Start at Festival HQ</button>' : ''}
+          ${hz.pos ? '<button type="button" data-fresh>Start at the Home Garage</button>' : ''}
           <button type="button" class="primary" data-start data-focus>Continue</button>
         </div>
       </div>`, { title: 'Career' });
     this.on('[data-back]', 'click', () => this.mainMenu());
     this.on('[data-fresh]', 'click', () => { p.horizon.pos = null; app.save(); app.startHorizon(); });
     this.on('[data-start]', 'click', () => app.startHorizon());
+  }
+
+  /** The six regions, who runs each and how much of it is yours. */
+  _turfTiles(hz, title) {
+    const rows = turfRows(hz, REGIONS), mine = rows.filter((r) => r.won).length;
+    queueMicrotask(() => this.el.querySelectorAll('canvas[data-emblem]').forEach((c) => {
+      const x = c.getContext('2d'), r = c.width / 2; x.clearRect(0, 0, r * 2, r * 2);
+      drawEmblem(x, c.dataset.emblem, r, r, r * 0.72, '#12151c');
+    }));
+    return `<div class="card turf"><div class="row between"><h4>${title}</h4><span class="meta">${mine} of ${rows.length} regions yours</span></div>
+      <div class="turf-grid">${rows.map((r) => `<div class="turf-tile" style="--crew:${cssColor(r.color)}">
+        <i><canvas width="64" height="64" data-emblem="${r.won ? YOU.id : r.crew.id}"></canvas></i>
+        <div><b>${r.region}</b><span>${r.won ? 'Yours' : r.bossOut ? `${r.crew.boss} is out: beat them` : `${r.crew.name} · ${r.pct}% yours`}</span><u><s style="width:${r.pct}%"></s></u></div></div>`).join('')}</div></div>`;
+  }
+
+  /** A boss is beaten: the region, the money and the keys to their car. */
+  takeoverPanel(crew, prize, turf, { onClose }) {
+    const region = REGIONS.find((r) => r.id === crew.region).name, car = getCar(crew.bossCar), all = turf.complete;
+    this.rerender = null;
+    this.show(`
+      <div class="panel takeover" style="--crew:${cssColor(crew.color)}">
+        <div class="meta eyebrow">${all ? 'The whole island' : 'Region taken'}</div>
+        <h1>${all ? 'The island is yours' : `${region} is yours`}</h1>
+        <p class="quote">“${crew.beaten}” <span>${crew.boss}, ${crew.name}</span></p>
+        <div class="grid-2">
+          <div class="card"><div class="meta">${prize.won ? 'Keys to' : `You already have the ${esc(car.name)}, so`}</div><h2>${prize.won ? esc(car.name) : `+${money(prize.cash)}`}</h2><div class="meta">${prize.won ? 'It is waiting in your Home Garage.' : 'Its price in cash, into your wallet.'}</div></div>
+          <div class="card"><div class="meta">Prize money</div><h2 class="money">+${money(BOSS_PRIZE)}</h2><div class="meta">Your banners are going up along the roads.</div></div>
+        </div>
+        ${this._turfTiles({ turf: turf.state }, 'The Takeover')}
+        ${all ? '<p>All six crews are beaten. They will still try you on the road, so keep your eyes open.</p>' : ''}
+        <div class="row end" style="margin-top:16px"><button type="button" class="primary" data-close data-focus>Keep driving</button></div>
+      </div>`, { title: `${region} is yours` });
+    this.on('[data-close]', 'click', () => onClose());
   }
 
   /** Full-screen world map: pan/zoom, GPS waypoints, fast travel and progress. */
@@ -571,7 +606,7 @@ export class UI {
         ${this._standingsTable(ctx.seriesId, 6)}
       </div>`;
     }
-    const rewardHtml = ctx.horizonReward ? `<div class="notice" style="margin-top:12px">Reward: <b class="money">+${money(ctx.horizonReward.credits)} → wallet</b> · <b>+${ctx.horizonReward.xp} XP</b></div>` : '';
+    const rewardHtml = ctx.horizonReward ? `<div class="notice" style="margin-top:12px">Reward: <b class="money">+${money(ctx.horizonReward.credits)} → wallet</b> · <b>+${ctx.horizonReward.xp} XP</b>${ctx.horizonReward.to > ctx.horizonReward.from ? ` · ${esc(ctx.horizonReward.region)} <b>${ctx.horizonReward.from} → ${ctx.horizonReward.to}% yours</b>` : ''}</div>` : '';
     this.show(`
       <div class="panel">
         <h1>${heading}</h1>

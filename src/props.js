@@ -209,7 +209,7 @@ export class PropKit {
     return o;
   }
 
-  /** Festival HQ: the garage. Roller doors and a sign face the road; the forecourt runs to the kerb. */
+  /** The Home Garage. Roller doors and a sign face the road; the forecourt runs to the kerb. */
   hq(p) {
     const o = new THREE.Group(), M = this.m;
     const W = p.w, D = p.d, H = p.h;
@@ -224,7 +224,7 @@ export class PropKit {
       this._box(o, open ? M.door : M.metal, 0.35, 5.2, 7, W / 2 + 0.2, 0.3, z);
       if (!open) for (let k = 1; k < 9; k++) this._box(o, M.slate, 0.4, 0.06, 7, W / 2 + 0.22, 0.3 + k * 0.58, z);
     }
-    const sign = new THREE.Mesh(this.g.box, [this._adMat('FESTIVAL HQ · GARAGE', '#ff5a1f', '#fff'), M.orange, M.orange, M.orange, M.orange, M.orange]);
+    const sign = new THREE.Mesh(this.g.box, [this._adMat('HOME GARAGE', '#ff5a1f', '#fff'), M.orange, M.orange, M.orange, M.orange, M.orange]);
     sign.scale.set(0.4, 2.4, 20); sign.position.set(W / 2 + 0.3, 7.6, 0);
     o.add(sign);
     // flags at the forecourt corners

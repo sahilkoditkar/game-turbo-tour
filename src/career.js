@@ -137,6 +137,23 @@ export function seriesField(series) {
   });
 }
 
+/** A race on a crew's ground: some of the field is theirs, in their colour. */
+export function crewField(field, crew) {
+  return field.map((d, i) => (i % 2 || i > 5 ? d : { ...d, name: crew.crew[i / 2], color: crew.color }));
+}
+
+/** A car won from a boss: { won: true }, or its value in cash when you already have one: { cash }. */
+export function winCar(profile, carId) {
+  if (!profile.cars.includes(carId)) {
+    profile.cars.push(carId);
+    profile.upgrades[carId] = Object.fromEntries(UPGRADES.map((u) => [u.id, 0]));
+    return { won: true };
+  }
+  const cash = Math.round(getCar(carId).price * 0.6 / 100) * 100;
+  profile.money += cash;
+  return { cash };
+}
+
 /** Generic AI field for quick races. difficulty 0..1 */
 export function quickField(count, difficulty, carId) {
   const car = getCar(carId);

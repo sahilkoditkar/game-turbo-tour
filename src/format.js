@@ -20,5 +20,7 @@ export function setUnits(u) { mph = u === 'mph'; }
 export function speedUnit() { return mph ? 'mph' : 'km/h'; }
 /** A speed in km/h as a whole number in the player's unit. */
 export function speedNum(kmh) { return Math.round(mph ? kmh * MPH : kmh); }
+/** Metres as "420 m" or "1.3 km". */
+export function fmtDist(m) { return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m / 10) * 10} m`; }
 /** A speed in km/h with its unit: "212 km/h" / "132 mph". */
 export function fmtSpeed(kmh) { return `${speedNum(kmh)} ${speedUnit()}`; }

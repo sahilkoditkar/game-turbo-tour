@@ -208,7 +208,7 @@ export class World {
     return h;
   }
 
-  /** Level ground under buildings with a forecourt (Festival HQ): flat inside, blended out over 30 m. */
+  /** Level ground under buildings with a forecourt (the Home Garage): flat inside, blended out over 30 m. */
   _onPads(x, z, h) {
     for (const p of this.pads || []) {
       const d = Math.hypot(x - p.x, z - p.z);
@@ -737,7 +737,7 @@ export class World {
 
   // ------------------------------------------------------------ Garages & championship venues
   /**
-   * The garages (GARAGES). Festival HQ sits just past the festival start on the outside
+   * The garages (GARAGES). The Home Garage sits just past the gate on the ring road on the outside
    * of the ring; the others go to a quiet stretch of their road with clear ground for
    * the building on one side. Each marker sits on the forecourt in front of the door
    * (drive onto it and press Enter); `idx` is the road sample beside it (fast travel
@@ -750,7 +750,7 @@ export class World {
     this.pads = [];
     this.garages = [];
     const jpts = this.junctionPairs.map(([a]) => this.samples[a].p);
-    const taken = [this.hub, ...this.events, ...this.traps, ...[...this.drifts, ...this.zones].flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p])];
+    const taken = [this.gate, ...this.events, ...this.traps, ...[...this.drifts, ...this.zones].flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p])];
     const make = (def, idx, side) => {
       const L = LAYOUT[def.type], s = this.samples[idx];
       const at = (off) => ({ x: s.p.x + s.n.x * side * (s.hw + off), z: s.p.z + s.n.z * side * (s.hw + off) });
@@ -781,7 +781,7 @@ export class World {
     for (const def of GARAGES) {
       if (def.type === 'hq') {
         const ring = this.getRoad('ring');
-        const want = this.hub.idx + 75;
+        const want = this.gate.idx + 75;
         let idx = this.roadWrap(ring, want, true);
         for (let k = 0; k < 60; k++) { const q = this.roadWrap(ring, want + k, true); if (flat(ring, q)) { idx = q; break; } }
         const s = this.samples[idx];
@@ -804,7 +804,7 @@ export class World {
 
   /** A venue per championship on a quiet stretch of its road, with a gantry across it like an event. */
   _placeChampionships(roadside) {
-    const taken = [this.hub, ...this.garages, ...this.events, ...this.traps,
+    const taken = [this.gate, ...this.garages, ...this.events, ...this.traps,
       ...[...this.drifts, ...this.zones].flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p])];
     const jpts = this.junctionPairs.map(([a]) => this.samples[a].p);
     this.championships = CHAMPIONSHIPS.map(c => {
@@ -1020,7 +1020,7 @@ export class World {
       const pos = roadside(idx, e.side, 6);
       return { ...e, kind: 'event', idx, track, name: track.name, ...pos, heading: this.samples[idx].heading };
     });
-    this.hub = { id: 'hub', kind: 'hub', name: 'Horizon Festival', idx: this.indexAt('ring', 0), ...roadside(this.indexAt('ring', 0), 1, 8) };
+    this.gate = { idx: this.indexAt('ring', 0), ...roadside(this.indexAt('ring', 0), 1, 8) };
     this.traps = TRAPS.map(t => { const idx = this._itemIndex(t); const s = this.samples[idx]; return { ...t, kind: 'trap', name: 'Speed Trap', idx, x: s.p.x, z: s.p.z, y: s.p.y }; });
     const span = (z) => {
       const r = this.getRoad(z.road);
@@ -1054,13 +1054,13 @@ export class World {
       if (this.boards.some(b => Math.hypot(b.x - x, b.z - z) < 250)) continue;
       this.boards.push({ id: `board-${this.boards.length}`, kind: 'board', name: 'Bonus Board', x, z, y: this.terrainHeight(x, z), heading: s.heading + Math.PI / 2 * side, idx });
     }
-    this.markers = [this.hub, ...this.garages, ...this.championships, ...this.events, ...this.traps, ...this.drifts, ...this.zones];
+    this.markers = [...this.garages, ...this.championships, ...this.events, ...this.traps, ...this.drifts, ...this.zones];
   }
 }
 
 // ------------------------------------------------------------ Roadside props
 const BILLBOARDS = [
-  { text: 'TURBO TOUR FESTIVAL', bg: '#ff5a1f', fg: '#fff' }, { text: 'DRIFT KINGS · RED MESA', bg: '#2a1440', fg: '#e3a7ff' },
+  { text: 'WHOSE ISLAND? · TURBO TOUR', bg: '#ff5a1f', fg: '#fff' }, { text: 'DRIFT KINGS · RED MESA', bg: '#2a1440', fg: '#e3a7ff' },
   { text: 'NEON NIGHTS · TURBO CITY', bg: '#0d1b3d', fg: '#3df2ff' }, { text: 'FROSTPEAK SKI LODGE', bg: '#e9f1f7', fg: '#1d3f66' },
   { text: 'AZURE SHORE RESORT', bg: '#1d7fc4', fg: '#fff' }, { text: 'TURBO COLA', bg: '#c8102e', fg: '#fff' },
   { text: 'GRIP TYRES', bg: '#111', fg: '#ffd23f' }, { text: 'MESA MOTORS', bg: '#d4ab6e', fg: '#3a2410' },
@@ -1101,7 +1101,7 @@ Object.assign(World.prototype, {
     this.props = [];
     const grid = new Map();
     const cellOf = (x, z) => `${Math.floor(x / 30)},${Math.floor(z / 30)}`;
-    const avoid = [this.hub, ...this.events, ...this.traps, ...this.boards, ...this.championships,
+    const avoid = [this.gate, ...this.events, ...this.traps, ...this.boards, ...this.championships,
       ...this.garages.flatMap(g => [{ x: g.x, z: g.z, avoidR: 12 }, { x: g.building.x, z: g.building.z, avoidR: 22 }]),
       ...this.drifts.flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p]), ...this.zones.flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p])];
     const cityPad = 90;

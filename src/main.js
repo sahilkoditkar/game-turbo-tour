@@ -16,8 +16,8 @@ import { EVENT_PRIZE } from './worlddef.js';
 import { getTrack } from './tracks.js';
 import { getCar, getSeries, PLAYER_COLORS, effectiveStats } from './data.js';
 import {
-  KEY as SAVE_KEY, loadStatus, loadProfile, saveProfile, resetProfile, seriesState, seriesField, quickField, playerStats,
-  applyCareerResult, restartSeries, buyCar, buyUpgrade, recordBestLap, paintOf,
+  KEY as SAVE_KEY, loadStatus, loadProfile, saveProfile, resetProfile, seriesState, seriesField, quickField, crewField, playerStats,
+  applyCareerResult, restartSeries, buyCar, winCar, buyUpgrade, recordBestLap, paintOf,
 } from './career.js';
 
 // The driving code (races, the island, the garage) is about two thirds of the game's JavaScript
@@ -472,7 +472,7 @@ class App {
     show(close);
   }
 
-  /** A garage in the world: Festival HQ (everything), the dealership (buy) or a tuning shop (upgrades). */
+  /** A garage in the world: the Home Garage (everything), the dealership (buy) or a tuning shop (upgrades). */
   async openGarage(marker = this.horizon && this.horizon.world.garages[0]) {
     const hz = this.horizon;
     if (!hz || this._opening) return;
@@ -493,7 +493,7 @@ class App {
     this._worldPanel((close) => this.ui.seriesPanel(marker.series, { onClose: close, onRace: () => { this.ui.worldPanelClose = null; this.horizon.paused = false; this.startWorldSeriesRace(marker); } }));
   }
 
-  /** Pause menu → "Go to garage": fast travel to Festival HQ and open it. */
+  /** Pause menu → "Go to garage": fast travel to the Home Garage and open it. */
   async goToGarage() {
     const hz = this.horizon;
     if (!hz) return;
@@ -544,6 +544,7 @@ class App {
         onEvent: (marker) => this.onWorldMarker(marker),
         onSave: () => this.save(),
         onLevel: () => this._refreshIdleCars(),
+        onTakeover: (crew) => this.onTakeover(crew),
       }, tick);
     });
     this.paused = false;
@@ -558,10 +559,20 @@ class App {
     hz.suspend();
     const car = getCar(this.profile.selected);
     const players = [this._playerEntry({ name: this.profile.name, colorIndex: paintOf(this.profile), control: this.profile.settings.p1Control }, 0, playerStats(this.profile), car.shape)];
-    const ai = quickField(marker.ai, 0.85, car.id);
+    const ai = crewField(quickField(marker.ai, 0.85, car.id), hz.turf.rivalsIn(hz.world.regionAt(marker.x, marker.z).id));
     const laps = marker.track.open ? 1 : marker.laps;
     return this.startRace({ track: marker.track, laps, players, ai, mode: 'horizon', dynamic: true, quality: this.level() },
       { mode: 'horizon', eventId: marker.id, trackName: marker.track.name, laps, trackId: marker.track.id, carId: car.id, dynamic: true, stage: !!marker.track.open, marker });
+  }
+
+  /** A boss is beaten and a region is yours: their car joins your garage (or its value, if you have one). */
+  onTakeover(crew) {
+    const hz = this.horizon;
+    if (!hz || this.race) return;
+    const prize = winCar(this.profile, crew.bossCar);
+    this._refreshIdleCars();
+    this.save();
+    this._worldPanel((close) => this.ui.takeoverPanel(crew, prize, hz.turf, { onClose: close }));
   }
 
   /** Back to the world after an event (results screen "Back to Free Roam"). */
@@ -663,7 +674,8 @@ class App {
       const prev = this.profile.horizon.events[ctx.eventId];
       if (!prev || me.rank < prev) this.profile.horizon.events[ctx.eventId] = me.rank;
       this.horizon.addXp(xp);
-      ctx.horizonReward = { credits, xp };
+      const T = this.horizon.turf, region = this.horizon.world.regionAt(ctx.marker.x, ctx.marker.z);
+      ctx.horizonReward = { credits, xp, region: region.name, from: T.state[region.id].pct, to: T.percent(region.id), won: T.owns(region.id) };
       this.save();
     }
     document.getElementById('hud-layer').classList.add('hidden');

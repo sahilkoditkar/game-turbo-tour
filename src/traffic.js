@@ -9,7 +9,7 @@ import { specOf, contact, resolve, applyToCar, carBody } from './crash.js';
 /** Highways and main roads have two lanes each way. */
 const multiLane = (road) => road.kind === 'highway' || road.kind === 'road';
 
-const SHAPES = ['pony', 'raiden', 'kaze', 'classic', 'muscle', 'raiden', 'pony', 'kaze', 'mamba', 'super'];
+export const TRAFFIC_SHAPES = ['pony', 'raiden', 'kaze', 'classic', 'muscle', 'raiden', 'pony', 'kaze', 'mamba', 'super'];
 const COLORS = [0xd9d9df, 0x2b2e36, 0x8c939e, 0xb52a2a, 0x1f4e9c, 0xe6e6e6, 0x3f3f46, 0x6c8f3a, 0xc27a1a, 0x7a2d6d];
 const KIND_SPEED = { highway: 29, road: 22, lane: 17, dirt: 12, street: 13 };
 const SPAWN_MIN = 200, SPAWN_MAX = 520, DESPAWN = 640;
@@ -49,7 +49,10 @@ export class Traffic {
       // keep a gap from other traffic
       if (this.cars.some(c => Math.hypot(c.pos.x - s.p.x, c.pos.z - s.p.z) < 25)) continue;
       const dir = this.rand() < 0.5 ? 1 : -1;
-      const car = this.pool.pop() || this._makeCar();
+      // about one car in six belongs to the crew that wants this region: pull up beside it to challenge its driver
+      const crew = this.rand() < 0.17 ? this.hz.turf.rivalsIn(W.regionAt(s.p.x, s.p.z).id, this.rand) : null;
+      const spare = this.pool.findIndex((c) => c.crew === crew);
+      const car = spare >= 0 ? this.pool.splice(spare, 1)[0] : this._makeCar(crew);
       car.road = road; car.dir = dir; car.s = s.li; car.slot = multiLane(road) && this.rand() < 0.4 ? 1 : 0;
       car.lane = this.laneFor(road, dir, car.slot); car.lat = car.lane;
       car.speed = KIND_SPEED[road.kind] * (0.8 + this.rand() * 0.2); car.cruise = KIND_SPEED[road.kind] * (0.85 + this.rand() * 0.25);
@@ -62,16 +65,22 @@ export class Traffic {
     return false;
   }
 
-  _makeCar() {
-    const shape = SHAPES[Math.floor(this.rand() * SHAPES.length)];
-    const color = COLORS[Math.floor(this.rand() * COLORS.length)];
+  _makeCar(crew = null) {
+    const shape = crew ? crew.cars[Math.floor(this.rand() * crew.cars.length)] : TRAFFIC_SHAPES[Math.floor(this.rand() * TRAFFIC_SHAPES.length)];
+    const color = crew ? crew.color : COLORS[Math.floor(this.rand() * COLORS.length)];
     // full detail up close; one draw call per car beyond CAR_LITE_FROM metres (the renderer picks per frame)
     const mesh = buildCarLOD(shape, color, this.hz.quality);
     this.group.add(mesh);
     // traffic carries a driver and a passenger or two
     this.nextId = (this.nextId || 0) + 1;
-    return { id: this.nextId, mesh, pos: new THREE.Vector3(), wheels: mesh.userData.wheels, front: mesh.userData.frontWheels, brakeLights: mesh.userData.brakeLights, spin: 0, steer: 0, crash: specOf(shape, 150), knock: null };
+    return { id: this.nextId, shape, crew, mesh, pos: new THREE.Vector3(), wheels: mesh.userData.wheels, front: mesh.userData.frontWheels, brakeLights: mesh.userData.brakeLights, spin: 0, steer: 0, crash: specOf(shape, 150), knock: null };
   }
+
+  /** Put the first cars on the road (behind the loading screen). */
+  fill() { while (this.cars.length < this.count && this._spawn()); }
+
+  /** Take a car out of the traffic: a crew driver joins a race. */
+  remove(car) { this._recycle(car); this.cars.splice(this.cars.indexOf(car), 1); }
 
   _recycle(car) {
     car.mesh.visible = false;
@@ -215,8 +224,12 @@ export class Traffic {
    * pulls back into traffic. Close passes without a touch give near-miss XP.
    */
   _collidePlayer(dt) {
-    const player = this.hz.car;
     this.nearMissCd -= dt;
+    this._collideDriver(this.hz.car, true);
+    for (const r of this.hz.street.rivals) if (!r.parked) this._collideDriver(r.car, false);
+  }
+
+  _collideDriver(player, you) {
     for (const c of this.cars) {
       const dx = player.pos.x - c.pos.x, dz = player.pos.z - c.pos.z;
       if (dx * dx + dz * dz > 6 * 6) continue;
@@ -228,7 +241,7 @@ export class Traffic {
         if (!r) continue;
         applyToCar(player, P, r.dvA, r.dwA);
         this._knock(c, T, r);
-      } else if (this.nearMissCd <= 0 && player.speed > 18 && !c.knock && Math.hypot(dx, dz) < 4.2) {
+      } else if (you && this.nearMissCd <= 0 && player.speed > 18 && !c.knock && Math.hypot(dx, dz) < 4.2) {
         const rel = Math.hypot(player.vel.x - Math.sin(c.heading) * c.speed, player.vel.z - Math.cos(c.heading) * c.speed);
         if (rel > 12) { this.nearMissCd = 1.5; this.hz.nearMiss(); }
       }

@@ -7,6 +7,7 @@
 // Nothing downstream has to wonder what a profile field holds.
 import { CARS, SERIES, UPGRADES, AI_DRIVERS, PLAYER_COLORS, RETIRED_CARS, getCar } from './data.js';
 import { TRACKS } from './tracks.js';
+import { REGION_IDS, defaultTurf } from './takeover.js';
 import { TOUCH_DEFAULTS, TOUCH_LAYOUTS, SCHEMES } from './input.js';
 
 export const SAVE_VERSION = 2;
@@ -36,7 +37,7 @@ export function defaultSettings() {
   return {
     rev: SAVE_VERSION,
     quality: 'auto', fps: 0, volume: 0.7, sound: true, p1Control: 'wasd', p2Control: 'arrows',
-    units: 'kmh', camera: 0, shake: true, motion: 'auto', hudScale: 1, contrast: false, showFps: false, keys: {},
+    units: 'kmh', camera: 0, shake: true, motion: 'auto', hudScale: 1, contrast: false, showFps: false, street: 'often', keys: {},
   };
 }
 
@@ -89,6 +90,7 @@ export function cleanSettings(v) {
     units: oneOf(s.units, ['kmh', 'mph'], d.units),
     camera: int(s.camera, 0, 2, d.camera), shake: bool(s.shake, d.shake), motion: oneOf(s.motion, ['auto', 'reduced', 'full'], d.motion),
     hudScale: num(s.hudScale, 0.75, 1.5, d.hudScale), contrast: bool(s.contrast, d.contrast), showFps: bool(s.showFps, d.showFps),
+    street: oneOf(s.street, ['often', 'sometimes', 'off'], d.street),
     keys: cleanKeys(s.keys), autoDrop: int(s.autoDrop, 0, 2, 0),
   };
   const touch = cleanTouch(s.touch);
@@ -124,7 +126,7 @@ function cleanSeries(v, name) {
 }
 
 export function defaultHorizon() {
-  return { xp: 0, traps: {}, drifts: {}, zones: {}, boards: [], events: {}, discovered: [], pos: null, stats: { distance: 0 }, guide: null };
+  return { xp: 0, traps: {}, drifts: {}, zones: {}, boards: [], events: {}, discovered: [], pos: null, stats: { distance: 0, duels: 0 }, guide: null, turf: defaultTurf(), met: false };
 }
 
 function cleanHorizon(v) {
@@ -135,8 +137,13 @@ function cleanHorizon(v) {
     traps: numberMap(h.traps, 0, 1e4), drifts: numberMap(h.drifts, 0, 1e8), zones: numberMap(h.zones, 0, 1e4),
     boards: idList(h.boards), events: numberMap(h.events, 1, 20), discovered: idList(h.discovered),
     pos: pos.length === 3 && pos.every((x) => typeof x === 'number' && Number.isFinite(x) && Math.abs(x) < 1e5) ? pos.slice() : null,
-    stats: { distance: num(obj(h.stats).distance, 0, 1e9, 0) },
-    guide: oneOf(h.guide, ['new', 'moved', 'garage', 'event', 'race', 'done'], null),
+    stats: { distance: num(obj(h.stats).distance, 0, 1e9, 0), duels: int(obj(h.stats).duels, 0, 1e6, 0) },
+    guide: oneOf(h.guide, ['new', 'moved', 'garage', 'event', 'race', 'crews', 'done'], null),
+    turf: Object.fromEntries(REGION_IDS.map((r) => {
+      const t = obj(obj(h.turf)[r]), won = bool(t.won, false);
+      return [r, { street: int(t.street, 0, 100, 0), pct: won ? 100 : int(t.pct, 0, 100, 0), won }];
+    })),
+    met: bool(h.met, false),
   };
 }
 

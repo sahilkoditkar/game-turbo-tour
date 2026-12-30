@@ -1,7 +1,7 @@
 // The inside of a garage, drawn in 3D behind the garage menus: the car on a turntable in a
 // room themed per venue. The camera and the room stay put; dragging turns the turntable
 // (and the car on it), the wheel or a pinch zooms a little. Turbo Motors is a night-time
-// glass showroom looking out over Turbo City, Festival HQ the festival's own garage, a
+// glass showroom looking out over Turbo City, the Home Garage your own shed, a
 // tuning shop a workshop with tyre stacks and a lift.
 import * as THREE from 'three';
 import { buildCarMesh, disposeCarMesh } from './carmodels.js';
@@ -16,7 +16,7 @@ const THEMES = {
     bg: 0x0a1020, fog: [26, 70], floor: 0x111827, floorRough: 0.28, floorMetal: 0.65, disc: 0x1e293b, accent: 0x38bdf8,
     hemi: [0xbfd7ff, 0x0f172a, 1.35], key: 2.6, rimColor: 0x38bdf8, rim: 1.8, exposure: 1.05, envBg: 0x26334a,
   },
-  hq: {       // the festival garage: dark polished concrete, orange festival light
+  hq: {       // your own garage: dark polished concrete, orange light
     bg: 0x0b0d12, fog: [18, 46], floor: 0x14161c, floorRough: 0.35, floorMetal: 0.5, disc: 0x1f2230, accent: 0xff5a1f,
     hemi: [0x8ab4ff, 0x1a1c24, 1.4], key: 2.6, rimColor: 0xff5a1f, rim: 2.2, exposure: 1.05, envBg: 0x2a3140,
   },
@@ -160,7 +160,7 @@ export class GarageStage {
     this._box(44, 0.06, 0.12, strip, 0, 0.32, -13.6);
   }
 
-  /** Festival HQ: a big shed with roller doors, light bars overhead and the festival colours. */
+  /** The Home Garage: a big shed with roller doors, light bars overhead and your orange on the walls. */
   _room_hq(scene, T) {
     const wall = this._mat({ color: 0x1b1f29, roughness: 0.8, metalness: 0.2 });
     const door = this._mat({ color: 0x2a303d, roughness: 0.6, metalness: 0.5 });
