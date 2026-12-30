@@ -36,7 +36,7 @@ website, so it is hosted directly on GitHub Pages (or any static host).
   desert shacks and a water tower, mountain lodges, beach huts and lifeguard towers, gas stations,
   billboards, utility poles, boulders, and green direction signs before every junction. Every circuit and stage
   is placed in the world as a drive-up event: roll onto its ring and press Enter to race it against
-  Dynamic AI, with prize money and XP. Thirteen speed traps, six drift zones, five speed zones and forty bonus
+  Dynamic AI, with prize money and XP. Thirteen speed traps, seven drift zones, five speed zones and forty bonus
   boards give star ratings and XP; levels pay out credits. The full-screen map (M) works like the ones
   in Forza Horizon or GTA: shaded terrain, city blocks, road and region names, drag to pan and scroll or
   pinch to zoom, filters per marker type, and a waypoint on any marker or any point on a road. The GPS

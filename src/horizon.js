@@ -598,7 +598,7 @@ export class Horizon {
         const out = [];
         for (let t = 0; t < count * 3 && out.length < count; t++) {
           const x = x0 + (rand() - 0.5) * CHUNK, z = z0 + (rand() - 0.5) * CHUNK;
-          if (coastDist(x, z) < 45 || W.rivers.dist(x, z) < clearance * 0.6) continue;
+          if (coastDist(x, z) < 45 || W.rivers.dist(x, z) < clearance * 0.6 || W.underSea(x, z)) continue;
           if (x > CITY.x0 - 90 && x < CITY.x1 + 90 && z > CITY.z0 - 90 && z < CITY.z1 + 90) continue;
           const near = W.nearestGlobal(x, z, 1);
           if (near.idx >= 0 && near.dist < W.samples[near.idx].hw + clearance) continue;
