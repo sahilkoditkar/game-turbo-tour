@@ -145,9 +145,13 @@ so it works from a project sub-path as well as from a custom domain.
 | Steer             | `A` / `D`       | `←` / `→`               | Left stick         |
 | Handbrake (drift) | `Shift` / `Space` | `Right Shift` / `Right Ctrl` | B / RB      |
 | Reset to track    | `R`             | `.`                     | Y                  |
+| Change camera     | `C`             |                         | LB                 |
 | Pause             | `Esc`           | `Esc`                   | Start              |
 | Free Roam: map    | `M` / `Tab`     |                         | Back / Select      |
 | Free Roam: start event | `Enter` / `E` |                       | A                  |
+
+Driving keys can be changed in *Settings → Controls*. Every menu works with the arrow keys and Enter, or
+with a gamepad (D-pad or stick, A to press, B to go back, bumpers to change tab).
 
 On touch devices, on-screen controls are shown for Player 1, laid out for two thumbs on a phone held
 sideways. The first time you drive you pick one of four layouts (change it any time from the pause menu):
@@ -179,7 +183,7 @@ career screen or in *Settings*.
 ```
 index.html            entry page, import map, HUD/menu containers
 style.css             menus and HUD styling
-vendor/three.module.js vendored Three.js (r170) so no CDN is needed
+vendor/three.module.min.js  Three.js r170, the file from the npm package, so no CDN is needed
 src/main.js           app state machine, render loop, race lifecycle
 src/race.js           race manager: physics loop, collisions, laps, ranking, split-screen rendering
 src/car.js            car physics
@@ -195,12 +199,33 @@ src/track.js          spline sampling, road/curb/barrier geometry, track queries
 src/tracks.js         track definitions (control points, incl. real-circuit-inspired layouts) and themes
 src/scenery.js        ground, trees, buildings, mountains, grandstand, sponsor boards
 src/hud.js            per-player HUD and minimap
-src/ui.js             all menu screens (main, setup, career, garage, settings, results, pause)
+src/ui.js             menus: main, career, garage, pause, results, dialogs
+src/setup.js          race set-up screen        src/settings.js   settings, touch options, save data
+src/menunav.js        menus by arrow keys and gamepad
+src/loading.js        loading screen with progress
+src/save.js           what a save may contain: cleans everything read from storage or a file
+src/quality.js        graphics levels, first guess for a device, dynamic resolution
+src/grid.js           spatial index behind the nearest-road lookup
+src/step.js           fixed-size physics steps at any frame rate
+sw.js                 offline play (add new files in src/ to its list)
+tests/                node tests, no packages needed
 src/career.js         save/load, championships, prize money, garage logic
 src/data.js           cars, upgrades, series, AI roster, points table
 src/input.js          keyboard schemes and gamepad polling
 src/audio.js          procedural Web Audio sound effects
 ```
+
+## Tests
+
+Node 22.15 or later, nothing to install:
+
+```bash
+node --import ./tests/register.mjs --test "tests/*.test.mjs"
+```
+
+They cover saves (hostile and damaged ones included), the spatial index, frame-rate independence, dynamic
+resolution, and that `index.html`, `sw.js` and the security policy agree with the files in the repository.
+If you change the import map or add a file to `src/`, they say what else to update. See also [SECURITY.md](SECURITY.md).
 
 ## Adding a track
 
