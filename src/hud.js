@@ -78,6 +78,9 @@ export class HUD {
 
   /** The circuit itself never changes: drawn once at the canvas's real size, then copied. */
   _mapBase(canvas) {
+    // reading the canvas's size forces a layout: only four times a second, or when the views change
+    if (this.mapSize && !this.mapCheck) return;
+    this.mapCheck = false;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const px = Math.max(40, Math.round((canvas.clientWidth || 150) * dpr));
     if (this.mapSize === px) return;
@@ -129,7 +132,7 @@ export class HUD {
   update(race, dt) {
     this.slowTimer -= dt;
     const slow = this.slowTimer <= 0;     // the running order: readable, not flickering
-    if (slow) this.slowTimer = 0.25;
+    if (slow) { this.slowTimer = 0.25; this.mapCheck = true; }
     for (let i = 0; i < race.players.length; i++) {
       const p = this.panels[i], car = race.players[i];
       if (!p) continue;

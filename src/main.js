@@ -351,10 +351,10 @@ class App {
     } else if (this.idle && !document.hidden) {
       this.idle.t += dt;
       this.idle.pivot.rotation.y = 0.55 + (cameraPrefs.calm ? 0 : this.idle.t * 0.35);
-      // keep the car on the right-hand side, clear of the menu
-      const wide = window.innerWidth > 900;
+      // keep the car clear of the menu: on the right, or above it on an upright phone
+      const wide = window.innerWidth > 900, tall = !wide && window.innerHeight > window.innerWidth;
       this.idle.camera.position.set(wide ? 2.4 : 0, 2.1 + Math.sin(this.idle.t * 0.3) * (cameraPrefs.calm ? 0 : 0.2), wide ? 8.4 : 13);
-      this.idle.camera.lookAt(wide ? -1.9 : 0, 0.55, 0);
+      this.idle.camera.lookAt(wide ? -1.9 : 0, tall ? -2.4 : 0.55, 0);
       this.renderer.render(this.idle.scene, this.idle.camera);
     }
     this.input.endFrame();

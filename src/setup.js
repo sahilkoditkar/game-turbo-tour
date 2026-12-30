@@ -59,7 +59,7 @@ export const setupScreens = {
           <div class="setup-cols">
             <div class="setup-tracks">
               <div class="row between nowrap">${tabs('Track type', KINDS.map(([id, name]) => [id, name]), kind, 'kind')}
-                <button type="button" class="small ghost" data-random>Surprise me</button></div>
+                <button type="button" class="small ghost" data-random>Random</button></div>
               <p class="meta">${KIND_NOTES[kind]}</p>
               <div class="track-grid" data-scroll="${kind}">${TRACKS.filter((t) => t.kind === kind).map(trackCard).join('')}</div>
             </div>
