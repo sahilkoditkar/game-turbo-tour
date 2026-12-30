@@ -3,6 +3,7 @@
 // chunk is dropped); repeated small things are drawn as instanced meshes.
 import * as THREE from 'three';
 import { buildCarLOD } from './carmodels.js';
+import { buildBridge, masonry } from './bridges.js';
 import { foldKey, surfaceMaterial, surfaceArrays, writeSurface, setSurfaceAttributes } from './surface.js';
 
 const HOUSE_WALLS = [0xe8dcc4, 0xf2f0ea, 0xe9d49a, 0xb9cfe0, 0xe2a58c, 0xb8c9a3];
@@ -13,6 +14,7 @@ const HUT_COLORS = [0xff6f61, 0x4ecdc4, 0xffd93d, 0x6c5ce7, 0xff9ff3, 0x48dbfb];
 export const PROP_MAP_COLORS = {
   house: (p) => '#' + HOUSE_ROOFS[p.variant].toString(16).padStart(6, '0'), barn: () => '#a8322a', silo: () => '#b9c2cc',
   cabin: () => '#3a2a1e', shack: () => '#c99a6a', watertower: () => '#9aa4ad', lodge: () => '#2b2b30',
+  lighthouse: () => '#f3f1ea',
   hut: (p) => '#' + HUT_COLORS[p.variant].toString(16).padStart(6, '0'), lifeguard: () => '#d83a2e', gas: () => '#e8e8ea', hq: () => '#ff7a3d', dealer: () => '#7dd3fc', tuning: () => '#f97316',
 };
 
@@ -30,6 +32,7 @@ export class PropKit {
       post: mat(0x8a8f99, { metalness: 0.5, roughness: 0.4 }), canopy: mat(0xf2f2f2), signGreen: mat(0x0f6b3a), panelBack: mat(0x2a2d33),
       apron: mat(0x6a6e76), orange: mat(0xff5a1f), tyre: mat(0x1c1c20, { roughness: 0.95 }), floor: mat(0xd9dbe0, { roughness: 0.3 }),
       showGlass: mat(0x9fd8f5, { transparent: true, opacity: 0.28, roughness: 0.05, metalness: 0.3, side: THREE.DoubleSide, depthWrite: false }),
+      stone: masonry(mat(0xb0a48d)), stoneDark: masonry(mat(0x8d8370)), bridgeRed: mat(0xb23a26, { roughness: 0.5 }), bridgeBlue: mat(0x2f6f9f, { roughness: 0.5 }), bridgeGreen: mat(0x3d6b4f, { roughness: 0.5 }),
       sky: mat(0x38bdf8), steel: mat(0xa9b0b8, { metalness: 0.55, roughness: 0.4 }),
     };
     const g = (geo) => shared(geo);
@@ -106,6 +109,8 @@ export class PropKit {
     parent.add(m);
     return m;
   }
+
+  bridge(p) { return buildBridge(this, p); }
 
   // ------------------------------------------------------------ buildings (+x faces the road)
   house(p) {
@@ -209,7 +214,7 @@ export class PropKit {
     return o;
   }
 
-  /** Festival HQ: the garage. Roller doors and a sign face the road; the forecourt runs to the kerb. */
+  /** The Home Garage. Roller doors and a sign face the road; the forecourt runs to the kerb. */
   hq(p) {
     const o = new THREE.Group(), M = this.m;
     const W = p.w, D = p.d, H = p.h;
@@ -224,7 +229,7 @@ export class PropKit {
       this._box(o, open ? M.door : M.metal, 0.35, 5.2, 7, W / 2 + 0.2, 0.3, z);
       if (!open) for (let k = 1; k < 9; k++) this._box(o, M.slate, 0.4, 0.06, 7, W / 2 + 0.22, 0.3 + k * 0.58, z);
     }
-    const sign = new THREE.Mesh(this.g.box, [this._adMat('FESTIVAL HQ · GARAGE', '#ff5a1f', '#fff'), M.orange, M.orange, M.orange, M.orange, M.orange]);
+    const sign = new THREE.Mesh(this.g.box, [this._adMat('HOME GARAGE', '#ff5a1f', '#fff'), M.orange, M.orange, M.orange, M.orange, M.orange]);
     sign.scale.set(0.4, 2.4, 20); sign.position.set(W / 2 + 0.3, 7.6, 0);
     o.add(sign);
     // flags at the forecourt corners

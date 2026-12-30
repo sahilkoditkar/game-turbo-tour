@@ -1,17 +1,25 @@
-// Free Roam ("Horizon") mode: an open world streamed in 200 m chunks around the
-// player, with the circuits as drive-up events, speed traps, drift zones, speed
-// zones and bonus boards. Progress lives in profile.horizon.
+// Free roam on the island: an open world streamed in 200 m chunks around the player. Six crews
+// run its regions (takeover.js, streetlife.js); the circuits are drive-up events, with speed
+// traps, drift zones, speed zones and bonus boards between them. Progress lives in profile.horizon.
 import * as THREE from 'three';
-import { World, fbm, smoothstep, mulberry32, coastDist } from './world.js';
+import { World, fbm, smoothstep, mulberry32, coastDist, coastline } from './world.js';
 import { Car } from './car.js';
-import { disposeCarMesh } from './carmodels.js';
+import { disposeCarMesh, warmModels } from './carmodels.js';
 import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
-import { buildSky } from './sky.js';
-import { addBandAttributes, bandMaterial } from './bands.js';
-import { vegetationMesh } from './nature.js';
+import { buildSky, buildBackdrop } from './sky.js';
+import { addGroundAttributes, groundMaterial, roadMaterial, blockMaterial, addDetail } from './ground.js';
+import { facadeMaterial, facadeUV } from './facade.js';
+import { drawViews, compile, drawn } from './post.js';
+import { warmTextures } from './textures.js';
+import { seaMesh, riverMesh } from './water.js';
+import { Lighthouses } from './lighthouse.js';
+import { vegetationMesh, vegetationSteps, hasGrass, wind } from './nature.js';
+import { substeps, MAX_FRAME } from './step.js';
+import { fmtSpeed } from './format.js';
+import { terrainLayer } from './worldmap.js';
 import { HorizonHUD } from './horizonhud.js';
-import { Traffic } from './traffic.js';
+import { Traffic, TRAFFIC_SHAPES } from './traffic.js';
 import { PropKit, mergeByMaterial } from './props.js';
 import { Batcher } from './batcher.js';
 import { getCar, getSeries, PLAYER_COLORS } from './data.js';
@@ -20,43 +28,68 @@ import { playerStats, seriesState, seriesLock, paintOf } from './career.js';
 import { getControl } from './input.js';
 import { WORLD_HALF, SEA_Z, SEA_LEVEL, CITY, CITY_OUTSKIRTS, BOARD_XP, REGIONS, levelForXp } from './worlddef.js';
 import { crashShake } from './crash.js';
+import { Turf, CREWS, REGION_IDS, crewOf } from './takeover.js';
+import { StreetLife } from './streetlife.js';
+import { TurfFlags } from './flags.js';
 
 const CHUNK = 200;        // metres
 const SEG = 20;           // terrain cells per chunk side (10 m)
-const VIEW_R = 1150;      // chunks are kept within this radius of the player
+// chunks are kept within this radius of the player
+const VIEW_RADIUS = { high: 1150, medium: 1000, low: 850 };
+const BUILD_MS = 2;       // main-thread time a frame may spend building chunks while driving
+const HURRY_MS = 8;       // ... when the nearest missing chunk is close enough to be seen
 const PROP_DRAW = 900;    // markers, gantries and boards further than this are not drawn (beams always are)
 const clamp = THREE.MathUtils.clamp;
 
-const ROAD_COLORS = { highway: 0x3a3a40, road: 0x3c3c42, lane: 0x45444a, dirt: 0x8a7352, street: 0x36363c, pad: 0x3b3b41 };
+const ROAD_COLORS = { highway: 0x57585b, road: 0x5a5a5c, lane: 0x626163, dirt: 0x937650, street: 0x525357, pad: 0x595a5c };
 
 export class Horizon {
   /**
-   * @param {object} o { renderer, input, audio, profile, quality, onEvent(marker), onSave(), onLevel(level) }
+   * Open the island. Building it takes seconds on a slow device, so it is done in steps with
+   * `tick(label, fraction)` awaited between them: the page keeps painting its progress bar.
+   */
+  static async create(o, tick = () => {}) {
+    const world = await World.create((label, f) => tick(label, f * 0.45));
+    await tick('Laying the asphalt', 0.45);
+    await warmTextures(() => tick('Laying the asphalt', 0.47), o.quality);
+    const h = new Horizon({ ...o, world });
+    await h._load(tick);
+    return h;
+  }
+
+  /**
+   * @param {object} o { renderer, input, audio, profile, quality, onEvent(marker), onSave(), onLevel(level), onTakeover(crew), world }
    *   onEvent is called with the marker the player pressed Enter at: an event, a championship venue or a garage.
    */
   constructor(o) {
     this.renderer = o.renderer; this.input = o.input; this.audio = o.audio; this.profile = o.profile;
     this.quality = o.quality || 'high';
     this.onEvent = o.onEvent; this.onSave = o.onSave; this.onLevel = o.onLevel || (() => {});
+    this.onTakeover = o.onTakeover || (() => {});
     this.prog = this.profile.horizon;
     this.highQ = this.quality !== 'low';
+    this.viewR = VIEW_RADIUS[this.quality] || VIEW_RADIUS.high;
 
-    this.world = new World();
+    this.world = o.world || new World();
     this.scene = new THREE.Scene();
     this.batcher = new Batcher(this.scene);   // chunk meshes, one draw call per shared material
     const th = this.world.theme;
     this.scene.fog = new THREE.Fog(th.fog, 300, 1900);
-    buildSky(this.scene, th);
-    this.sun = buildSun(this.scene, th, this.highQ, 100);
-    this.envTex = buildEnvironment(this.renderer, th);
+    const dome = buildSky(this.scene, th, this.renderer, { seed: 41, quality: this.quality });
+    buildBackdrop(this.scene, { ...th, backdrop: 'isles' }, { quality: this.quality, seed: 77, haze: 0.86 });   // other islands, far off in the haze
+    this.sun = buildSun(this.scene, th, this.highQ, 100, this.quality);
+    this.envTex = buildEnvironment(this.renderer, th, dome);
     this.scene.environment = this.envTex;
-    this.scene.environmentIntensity = 0.9;
+    this.scene.environmentIntensity = th.env ?? 0.6;
 
     this.tmp = new THREE.Vector3(); this.tmp2 = new THREE.Vector3();
     this.chunks = new Map();
     this.boardMeshes = new Map();
     this.time = 0;
     this.paused = false; this.suspended = false;
+    this.job = null;            // the chunk being built, a slice per frame
+    this.queue = [];            // chunks still to build, nearest last
+    this.queueAt = null;        // where the player was when the queue was made
     this.waypoint = null;
     this.route = null; this.routeIdx = null; this.routeTimer = 0;
     this.prompt = null;
@@ -77,19 +110,51 @@ export class Horizon {
       if (!this.propsByChunk.has(key)) this.propsByChunk.set(key, []);
       this.propsByChunk.get(key).push(p);
     }
+    this.turf = new Turf(this.prog, this.world);      // which crew runs which region, and how much of it is yours
     this._buildProps();
+    this.flags = new TurfFlags(this.scene, this.world, this.turf, this.profile.name);
     this._setupPlayer();
     this.traffic = new Traffic(this, this.highQ ? 26 : 14);
+    this.street = new StreetLife(this);
     this.fx = new DriftFx(this.scene, this.world, this.quality);
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.5, 6000);
     this.camera.userData.shake = 0;
     this.hud = new HorizonHUD(this);
-    if (['new', 'moved', 'event'].includes(this.prog.guide)) this._guideStep(this.prog.guide);
+    if (['new', 'moved', 'event', 'crews'].includes(this.prog.guide)) this._guideStep(this.prog.guide);
     this.resize();
-    this._streamChunks(true); this._cullProps(true);
+  }
+
+  /** Build the models of every car that drives on the island (the menu does this ahead of time). */
+  static warmCars(quality, tick) { return warmModels([...TRAFFIC_SHAPES, ...CREWS.flatMap((c) => c.cars)], quality, tick); }
+
+  /** The slow part of opening the world, in steps: the land around the player, the map, the shaders. */
+  async _load(tick) {
+    await this._buildAll(tick, 0.5, 0.8);
+    this._cullProps(true);
     snapChaseCamera(this.camera, this.car, this.tmp2);
+    aimSun(this.sun, this.tmp2.copy(this.car.pos));
+    await tick('Drawing the map', 0.82);
+    terrainLayer(this.world);        // the radar's and the map's background: made here, not on the first frame
+    // the cars you will meet: made here, or each one's first appearance would stop the game for a moment
+    await Horizon.warmCars(this.quality, (k) => tick('Rolling out the crews', 0.84 + k * 0.06));
+    this.traffic.fill();
+    await tick('Warming up the graphics', 0.9);
+    await compile(this.renderer, this.scene, this.camera, (k) => tick('Warming up the graphics', 0.9 + k * 0.09));
+    this.render();                   // the first frame uploads every buffer and texture: behind the loading screen
+    await drawn(this.renderer);
+    await tick('Ready', 1);
     this._setupAudio();
     this.input.setTouchVisible(true, 'roam');
+  }
+
+  /** Build every chunk around the player, reporting progress from `a` to `b`. */
+  async _buildAll(tick, a, b) {
+    this._queueChunks();
+    const total = Math.max(1, this.queue.length);
+    while (this.queue.length || this.job) {
+      this._buildFor(30);
+      await tick('Raising the land', a + (b - a) * (1 - this.queue.length / total));
+    }
   }
 
   // ------------------------------------------------------------ Setup
@@ -104,7 +169,9 @@ export class Horizon {
     // the first-drive guide: brand-new players get the full tour, everyone else a pointer to the new garage
     const P = this.prog;
     if (!P.guide) P.guide = (P.xp || 0) === 0 && !P.pos && !(P.discovered || []).length ? 'new' : 'moved';
-    if (!P.discovered.includes('hq')) P.discovered.push('hq');   // Festival HQ is always on the map
+    else if (P.guide === 'done' && !P.met) P.guide = 'crews';    // a save from before the crews came
+    if (P.guide !== 'new') P.met = true;
+    if (!P.discovered.includes('hq')) P.discovered.push('hq');   // the Home Garage is always on the map
     this._makeCar();
     const saved = P.pos;
     if (saved && Math.abs(saved[0]) < WORLD_HALF && Math.abs(saved[1]) < WORLD_HALF && coastDist(saved[0], saved[1]) > 20) {
@@ -113,7 +180,7 @@ export class Horizon {
       this.tmp.set(saved[0], 0, saved[1]);
       this.car.place(saved[0], saved[1], saved[2], this.world.heightAtPos(this.tmp, this.car.trackIdx));
     } else {
-      // a fresh start: on the ring just short of Festival HQ, driving toward it
+      // a fresh start: on the ring just short of the Home Garage, driving toward it
       const hq = this.world.garages[0];
       this.placeAt(this.world.roadWrap(this.world.roadOf(hq.idx), hq.idx - 30, true));
     }
@@ -137,15 +204,17 @@ export class Horizon {
     // on a phone the prompt is tapped and the map has its own button
     const touch = this.input.isTouchDevice;
     const enter = touch ? 'tap the prompt' : 'press Enter';
-    if (g === 'new') return { title: 'Welcome to Turbo Tour', text: `This is Festival HQ, your garage. Drive onto the glowing pad by its doors and ${enter} to see your cars.` };
-    if (g === 'moved') return { title: 'New: your garage is on the island', text: `Cars, upgrades and championships now live in the world. Festival HQ is your garage: follow the purple route and ${enter} on its pad.` };
-    if (g === 'event') return { title: 'One wallet for everything', text: 'Credits from events, championships, speed traps, drift zones and bonus boards all go to the wallet top right. Follow the route to your first event.' };
-    if (g === 'race') return { title: touch ? 'Tap the prompt to race' : 'Press Enter to race', text: `Championships are the gold trophy markers on the map (${touch ? 'MAP' : 'M'}). Higher levels unlock the bigger ones.` };
+    if (g === 'new') return { title: 'Six crews run this island. Take it from them.', text: `First, your garage: drive onto the glowing pad by its doors and ${enter} to see your car.` };
+    if (g === 'crews') return { title: 'New: six crews run this island', text: 'Races, drifts, speed traps and street duels take ground from the crew that runs the area. Take all of it and their boss comes out to race you.' };
+    if (g === 'moved') return { title: 'New: your garage is on the island', text: `Cars, upgrades and championships now live in the world. The Home Garage is yours: follow the purple route and ${enter} on its pad.` };
+    if (g === 'event') return { title: 'Now for some racing', text: 'Credits from races, duels, speed traps, drift zones and bonus boards all go to the wallet top right. Follow the route to your first race.' };
+    if (g === 'race') return { title: touch ? 'Tap the prompt to race' : 'Press Enter to race', text: `Everything you do here takes ground from the ${crewOf(this.world.regionAt(this.car.pos.x, this.car.pos.z).id).name}, who run this area. Take all of it and their boss comes out to race you. The map (${touch ? 'MAP' : 'M'}) shows who holds what.` };
     return null;
   }
 
   _guideStep(step) {
     this.prog.guide = step;
+    this.prog.met = true;
     this.guideTimer = 0;
     const W = this.world;
     if (step === 'new' || step === 'moved') this.setWaypoint(W.garages[0]);
@@ -190,16 +259,15 @@ export class Horizon {
     const g = new THREE.Group();
     const pieces = [];   // every strip, merged below into one mesh per material per map tile
     const add = (geo, mat) => pieces.push([geo, mat]);
-    const texByKind = {}, matByKind = {}, shMats = {};
-    const padTex = makeWorldRoadTexture('pad', 0);
-    const padMat = new THREE.MeshStandardMaterial({ map: padTex, roughness: 0.9, metalness: 0.02 });
+    const matByKind = {}, shMats = {};
+    const padMat = roadMaterial({ color: ROAD_COLORS.pad, lanes: 0 });
     for (const road of this.world.roads) {
-      if (!texByKind[road.kind]) texByKind[road.kind] = makeWorldRoadTexture(road.kind, road.width);
-      const tex = texByKind[road.kind];
       const yo = road.yOff;
-      const reps = road.closed ? Math.max(1, Math.round(road.length / 14)) : road.length / 14;
-      const uv = (li, side) => [side === 0 ? 0 : 1, (li / road.n) * reps];
-      const mat = matByKind[road.kind] || (matByKind[road.kind] = new THREE.MeshStandardMaterial({ map: tex, roughness: road.kind === 'dirt' ? 1 : 0.9, metalness: 0.02 }));
+      const every = road.kind === 'highway' ? 15 : 12;       // a whole number of dashes round a loop
+      const reps = road.closed ? Math.max(1, Math.round(road.length / every)) * every : road.length;
+      const uv = (li, side) => [side, (li / road.n) * reps];
+      const wide = road.kind === 'highway' || road.kind === 'road', dirt = road.kind === 'dirt';
+      const mat = matByKind[road.kind] || (matByKind[road.kind] = roadMaterial({ color: ROAD_COLORS[road.kind], width: road.width, lanes: dirt ? 0 : wide ? 4 : 2, centre: wide ? 'solid' : null, dirt, dash: road.kind === 'highway' ? [5, 15] : [4, 12], dust: dirt ? 0x6f7a44 : 0x8a8068 }));
       // Inside junctions the surface is plain asphalt (no edge or centre lines running
       // across the other road). A minor road there sits a few centimetres under the
       // major so the two never fight; both lie on the major road's surface.
@@ -216,8 +284,8 @@ export class Horizon {
       // on whichever side another road joins
       const street = road.kind === 'street';
       const shW = street ? 2.4 : 2.8;
-      const shColor = street ? 0x9a9ca2 : (road.kind === 'dirt' ? 0x7f6b4e : 0x8e8a7c);
-      const shMat = shMats[shColor] || (shMats[shColor] = new THREE.MeshStandardMaterial({ color: shColor, roughness: 1 }));
+      const shColor = street ? 0x96958f : (road.kind === 'dirt' ? 0x6f6a42 : 0x857d6c);
+      const shMat = shMats[shColor] || (shMats[shColor] = addDetail(new THREE.MeshStandardMaterial({ color: shColor, roughness: 1 }), street ? { mix: [0, 0.4, 0.6], scale: 0.42, amount: 0.6 } : { mix: [0.25, 0.75, 0], scale: 0.3, amount: 0.95 }));
       const yOuter = street ? yo + 0.14 : yo - 0.1, yInner = street ? yo + 0.14 : yo;
       const sideOk = (key) => (li) => !W.samples[road.i0 + (li % road.n)][key];
       for (const [a, b] of runs(road, sideOk('noL'))) {
@@ -273,10 +341,10 @@ export class Horizon {
   _buildStatic() {
     const W = this.world;
     // Far ground: a coarse mesh of the natural terrain so nothing beyond the chunk radius shows the void.
-    const far = new THREE.PlaneGeometry(WORLD_HALF * 3, WORLD_HALF * 3, 72, 72);
+    const far = new THREE.PlaneGeometry(WORLD_HALF * 3, WORLD_HALF * 3, 96, 96);
     far.rotateX(-Math.PI / 2);
     const fp = far.attributes.position, fc = new Float32Array(fp.count * 3);
-    const col = new THREE.Color();
+    const col = new THREE.Color(), cover = [0, 0, 0, 0], covers = [];
     for (let i = 0; i < fp.count; i++) {
       const x = fp.getX(i), z = fp.getZ(i);
       // Roads are smoothed and grade-limited, so they can sit well below the natural ground;
@@ -284,42 +352,42 @@ export class Horizon {
       let h = W.baseHeight(x, z);
       const near = W.nearestGlobal(x, z, 5);
       if (near.idx >= 0) h = Math.min(h, W.samples[near.idx].p.y);
+      const rv = W.rivers.at(x, z);
+      if (rv && rv.d < 110) h = Math.min(h, rv.y - 3.5);        // and under the rivers
       fp.setY(i, h - 4);
-      groundColor(W, x, z, fp.getY(i), col);
+      groundColor(W, x, z, fp.getY(i), col, cover);
+      covers.push(cover[0], cover[1], cover[2], cover[3]);
       fc.set([col.r, col.g, col.b], i * 3);
     }
     far.setAttribute('color', new THREE.BufferAttribute(fc, 3));
     far.computeVertexNormals();
-    this.scene.add(new THREE.Mesh(far, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })));
+    addGroundAttributes(far, () => ({ s: 0, dist: 1e4 }), (x, z, i, out) => { for (let k = 0; k < 4; k++) out[k] = covers[i * 4 + k]; });
+    this.scene.add(new THREE.Mesh(far, groundMaterial({ rock: 0x8a8580 })));
 
-    // The sea, all the way round the island to the horizon
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(24000, 24000), new THREE.MeshStandardMaterial({ color: 0x2277cc, roughness: 0.2, metalness: 0.35, transparent: true, opacity: 0.9 }));
-    sea.rotation.x = -Math.PI / 2;
-    sea.position.set(0, SEA_LEVEL, 0);
+    // The sea, all the way round the island to the horizon, from where the land dips under it
+    const coast = coastline(1440).map(([x, z]) => {
+      const r = Math.hypot(x, z), c = x / r, s = z / r;
+      let lo = r - 215, hi = r + 135;
+      for (let k = 0; k < 9; k++) { const m = (lo + hi) / 2; if (W.baseHeight(c * m, s * m) > SEA_LEVEL) lo = m; else hi = m; }
+      return [c * hi, s * hi];
+    });
+    const sea = seaMesh(coast, SEA_LEVEL, { deep: 0x0c4058, shallow: 0x2a9896 });
+    this.seaTime = sea.userData.time;
     this.scene.add(sea);
+    for (const r of W.rivers.list) this.scene.add(riverMesh(r, this.seaTime));
+    this.lights = new Lighthouses(this.scene, W.lighthouses, this.highQ);
 
-    // Shared terrain material: flat region colours, with light bands across each road near it
-    this.terrainMat = bandMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), { near: 70, far: 110, lift: 0.7 });
+    // Shared terrain material (ground.js): region colours with grain, patches and bare rock
+    this.terrainMat = groundMaterial({ rock: 0x8a8580 });
   }
 
   // ------------------------------------------------------------ Props (markers, gantries, boards)
   _buildProps() {
     const W = this.world, g = new THREE.Group();
     this.props = g;
-    const hub = W.hub;
-    const hs = W.samples[hub.idx];
-    const hubG = makeGantry(hs.hw * 2 + 10, 'HORIZON FESTIVAL', '#ff5a1f', '#fff', 7.5);
-    hubG.position.set(hs.p.x, hs.p.y, hs.p.z); hubG.rotation.y = hs.heading; g.add(hubG);
-    const flagColors = [0xff5a1f, 0x2f7bff, 0x3ddc84, 0xffd23f, 0xb04cff, 0xff4d9d];
-    for (let i = 0; i < 12; i++) {
-      const side = i % 2 ? 1 : -1, s = W.samples[W.roadWrap(W.roadOf(hub.idx), hub.idx + (i - 6) * 9, true)];
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 9, 5), new THREE.MeshStandardMaterial({ color: 0xdddddd }));
-      const x = s.p.x + s.n.x * side * (s.hw + 5), z = s.p.z + s.n.z * side * (s.hw + 5);
-      pole.position.set(x, s.p.y + 4.5, z); g.add(pole);
-      const flag = new THREE.Mesh(new THREE.BoxGeometry(0.1, 3.2, 1.6), new THREE.MeshStandardMaterial({ color: flagColors[i % flagColors.length], side: THREE.DoubleSide }));
-      flag.position.set(x, s.p.y + 7.4, z + 0.8); g.add(flag);
-    }
-    g.add(makeBeam(0xff5a1f, hub.x, hub.y, hub.z, 90));
+    // the gate on the ring road by the Home Garage: where a new game starts
+    const gate = W.samples[W.gate.idx], arch = makeGantry(gate.hw * 2 + 10, 'TURBO TOUR', '#ff5a1f', '#fff', 7.5);
+    arch.position.set(gate.p.x, gate.p.y, gate.p.z); arch.rotation.y = gate.heading; g.add(arch);
 
     // Events: roadside sign, light beam and a glowing start ring on the road
     this.eventRings = [];
@@ -327,7 +395,7 @@ export class Horizon {
       const s = W.samples[e.idx];
       g.add(makeSign(e.name, e.track.kind === 'stage' ? '#3ddc84' : '#ff5a1f', e.x, e.y, e.z, s.heading + Math.PI / 2 * e.side));
       g.add(makeBeam(e.track.kind === 'stage' ? 0x3ddc84 : 0xff8a3d, e.x, e.y, e.z, 70));
-      const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(6, s.hw + 1) - 1.4, Math.max(6, s.hw + 1), 48), new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(6, s.hw + 1) - 1.4, Math.max(6, s.hw + 1), 48), new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.7, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2; ring.position.set(s.p.x, s.p.y + W.roadOf(e.idx).yOff + 0.06, s.p.z);
       g.add(ring); this.eventRings.push(ring);
     }
@@ -338,7 +406,7 @@ export class Horizon {
       gt.position.set(s.p.x, s.p.y, s.p.z); gt.rotation.y = s.heading; g.add(gt);
       g.add(makeSign(c.name, '#ffd23f', c.x, c.y, c.z, s.heading + Math.PI / 2));
       g.add(makeBeam(0xffd23f, c.x, c.y, c.z, 110));
-      const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(6, s.hw + 1) - 1.4, Math.max(6, s.hw + 1), 48), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(6, s.hw + 1) - 1.4, Math.max(6, s.hw + 1), 48), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.7, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2; ring.position.set(s.p.x, s.p.y + W.roadOf(c.idx).yOff + 0.06, s.p.z);
       g.add(ring); this.eventRings.push(ring);
     }
@@ -346,7 +414,7 @@ export class Horizon {
     const GARAGE_COLOR = { hq: 0x22d3b5, dealer: 0x38bdf8, tuning: 0xf97316 };
     for (const gr of W.garages) {
       const col = GARAGE_COLOR[gr.type];
-      const ring = new THREE.Mesh(new THREE.RingGeometry(5.4, 7, 48), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(5.4, 7, 48), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2; ring.position.set(gr.x, gr.y + 0.1, gr.z);
       g.add(ring); this.eventRings.push(ring);
       g.add(makeBeam(col, gr.x, gr.y, gr.z, 90));
@@ -400,51 +468,86 @@ export class Horizon {
   }
 
   // ------------------------------------------------------------ Chunk streaming
-  _chunkKey(cx, cz) { return `${cx},${cz}`; }
+  /** One number per chunk: the island is ±20 chunks across, so this never collides. */
+  _chunkKey(cx, cz) { return (cx + 512) * 1024 + (cz + 512); }
 
-  /** Build missing chunks near the player (all of them when `all`, else a couple per frame) and drop far ones; `dt` is the frame's game time. */
-  _streamChunks(all = false, dt = 0) {
+  /** List the chunks missing around the player, nearest last (the queue is popped from its end). */
+  _queueChunks() {
     const px = this.car.pos.x, pz = this.car.pos.z;
+    const ccx = Math.floor(px / CHUNK), ccz = Math.floor(pz / CHUNK);
+    const R = Math.ceil(this.viewR / CHUNK);
+    const want = this.queue;
+    want.length = 0;
+    for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
+      const cx = ccx + dx, cz = ccz + dz;
+      const wx = (cx + 0.5) * CHUNK, wz = (cz + 0.5) * CHUNK;
+      const d = Math.hypot(wx - px, wz - pz);
+      if (d > this.viewR) continue;
+      const key = this._chunkKey(cx, cz);
+      if (this.chunks.has(key) || (this.job && this.job.key === key)) continue;
+      if (coastDist(wx, wz) < -CHUNK) continue;   // open sea: nothing to build
+      want.push({ cx, cz, key, d });
+    }
+    want.sort((a, b) => b.d - a.d);
+    this.queueAt = { x: px, z: pz };
+  }
+
+  /** Drop the chunks the player has left behind. */
+  _evictChunks() {
+    const px = this.car.pos.x, pz = this.car.pos.z, far = this.viewR + 320;
+    for (const [key, c] of this.chunks) {
+      if (Math.hypot(c.x - px, c.z - pz) <= far) continue;
+      this.scene.remove(c.group);
+      for (const h of c.batched) this.batcher.remove(h);
+      disposeGroup(c.group);
+      this.chunks.delete(key);
+    }
+  }
+
+  /** Work on the queue for about `ms` milliseconds (at least one slice). */
+  _buildFor(ms) {
+    const end = performance.now() + ms;
+    do {
+      if (!this.job) {
+        const w = this.queue.pop();
+        if (!w) return;
+        this.job = { key: w.key, steps: this._chunkSteps(w.cx, w.cz) };
+      }
+      const r = this.job.steps.next();
+      if (r.done) {
+        this.chunks.set(this.job.key, r.value);
+        this.scene.add(r.value.group);
+        this.job = null;
+      }
+    } while (performance.now() < end);
+  }
+
+  /**
+   * Keep the land around the player built. While driving, a chunk is built a slice at a time
+   * within a couple of milliseconds a frame (a whole one took 8-20 ms: a dropped frame each).
+   * `all` builds everything now: after fast travel or an event, when a pause is expected.
+   */
+  _streamChunks(all = false, dt = 0) {
     // Drop far chunks once a second of game time, whatever the frame rate (a slow device must
     // not skip it, or it keeps ever more chunks and slows down further), and straight away
     // after a jump (`all`: fast travel, resume), before the new area is built.
     this.evictTimer = (this.evictTimer ?? 1) - dt;
     if (all || this.evictTimer <= 0) {
       this.evictTimer = 1;
-      for (const [key, c] of this.chunks) {
-        if (Math.hypot(c.x - px, c.z - pz) > VIEW_R + 320) {
-          this.scene.remove(c.group);
-          for (const h of c.batched) this.batcher.remove(h);
-          disposeGroup(c.group);
-          this.chunks.delete(key);
-        }
-      }
+      this._evictChunks();
       // after a jump the old area's slots rarely fit the new one's pieces: pack the batches
       if (all) this.batcher.compact();
     }
-    const ccx = Math.floor(px / CHUNK), ccz = Math.floor(pz / CHUNK);
-    const R = Math.ceil(VIEW_R / CHUNK);
-    const want = [];
-    for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
-      const cx = ccx + dx, cz = ccz + dz;
-      const wx = (cx + 0.5) * CHUNK, wz = (cz + 0.5) * CHUNK;
-      if (coastDist(wx, wz) < -CHUNK) continue;   // open sea: nothing to build
-      const d = Math.hypot(wx - px, wz - pz);
-      if (d > VIEW_R) continue;
-      const key = this._chunkKey(cx, cz);
-      if (!this.chunks.has(key)) want.push({ cx, cz, key, d });
-    }
-    want.sort((a, b) => a.d - b.d);
-    const budget = all ? want.length : 2;
-    for (let i = 0; i < Math.min(budget, want.length); i++) {
-      const w = want[i];
-      const c = this._buildChunk(w.cx, w.cz);
-      this.chunks.set(w.key, c);
-      this.scene.add(c.group);
-    }
+    const p = this.car.pos, q = this.queueAt;
+    if (all || !q || Math.abs(p.x - q.x) > 40 || Math.abs(p.z - q.z) > 40) this._queueChunks();
+    if (all) { while (this.queue.length || this.job) this._buildFor(1000); return; }
+    if (!this.queue.length && !this.job) return;
+    const next = this.queue[this.queue.length - 1];
+    this._buildFor(next && next.d < 600 ? HURRY_MS : BUILD_MS);
   }
 
-  _buildChunk(cx, cz) {
+  /** Build one chunk as a generator: pauses between slices of a fraction of a millisecond, returns the chunk. */
+  *_chunkSteps(cx, cz) {
     const W = this.world;
     const x0 = (cx + 0.5) * CHUNK, z0 = (cz + 0.5) * CHUNK;
     const group = new THREE.Group();
@@ -453,9 +556,10 @@ export class Horizon {
     const pos = geo.attributes.position;
     const n = pos.count;
     const colors = new Float32Array(n * 3), normals = new Float32Array(n * 3);
-    const col = new THREE.Color();
+    const col = new THREE.Color(), cover = [0, 0, 0, 0], covers = new Float32Array(n * 4);
     const d = 3;
     for (let i = 0; i < n; i++) {
+      if (i % (SEG + 1) === 0) yield;   // a row at a time
       const x = x0 + pos.getX(i), z = z0 + pos.getZ(i);
       const h = W.terrainHeight(x, z);
       pos.setY(i, h);
@@ -463,16 +567,18 @@ export class Horizon {
       const hz = W.terrainHeight(x, z + d) - W.terrainHeight(x, z - d);
       const nx = -hx / (2 * d), nz = -hz / (2 * d);
       const l = Math.hypot(nx, 1, nz);
-      normals.set([nx / l, 1 / l, nz / l], i * 3);
-      groundColor(W, x, z, h, col);
-      colors.set([col.r, col.g, col.b], i * 3);
+      normals[i * 3] = nx / l; normals[i * 3 + 1] = 1 / l; normals[i * 3 + 2] = nz / l;
+      groundColor(W, x, z, h, col, cover);
+      covers.set(cover, i * 4);
+      colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    addBandAttributes(geo, (x, z) => {
+    addGroundAttributes(geo, (x, z) => {
       const nr = W.nearestGlobal(x, z, 3);   // 40 m cells: reaches past the 110 m fade
       return nr.idx < 0 ? { s: 0, dist: 1e4 } : { s: W.samples[nr.idx].li * 2, dist: nr.dist };
-    }, x0, z0);
+    }, (x, z, i, out) => { for (let k = 0; k < 4; k++) out[k] = covers[i * 4 + k]; }, x0, z0);
+    yield;
     const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.position.set(x0, 0, z0);
     mesh.receiveShadow = true;
@@ -485,14 +591,14 @@ export class Horizon {
 
     // Trees, then bushes and boulders (denser near the roads, where they frame the view)
     const region = W.regionAt(x0, z0).id;
-    const density = { forest: 0.0011, grass: 0.00022, alpine: 0.00035, coast: 0.00026, desert: 0.00014, city: 0 }[region] || 0;
+    const density = { forest: this.quality === 'high' ? 0.0016 : 0.0011, grass: 0.00028, alpine: 0.0004, coast: 0.0003, desert: 0.00016, city: 0 }[region] || 0;
     const biome = { forest: 'forest', grass: 'meadow', alpine: 'alpine', coast: 'coast', desert: 'desert' }[region];
     if (density > 0 && biome && coastDist(x0, z0) > -CHUNK) {
       const spot = (count, clearance, scale) => {
         const out = [];
         for (let t = 0; t < count * 3 && out.length < count; t++) {
           const x = x0 + (rand() - 0.5) * CHUNK, z = z0 + (rand() - 0.5) * CHUNK;
-          if (coastDist(x, z) < 45) continue;
+          if (coastDist(x, z) < 45 || W.rivers.dist(x, z) < clearance * 0.6) continue;
           if (x > CITY.x0 - 90 && x < CITY.x1 + 90 && z > CITY.z0 - 90 && z < CITY.z1 + 90) continue;
           const near = W.nearestGlobal(x, z, 1);
           if (near.idx >= 0 && near.dist < W.samples[near.idx].hw + clearance) continue;
@@ -504,18 +610,33 @@ export class Horizon {
       };
       const q = this.highQ ? 1 : 0.55;
       const trees = spot(Math.round(density * CHUNK * CHUNK * q), 6.5, [0.75, 0.6]);
+      yield;
       const under = spot(Math.round(Math.max(6, density * CHUNK * CHUNK * 0.6) * q), 3.5, [0.7, 0.9]);
-      const veg = vegetationMesh([[biome, trees, 'trees'], [biome, under, 'under']], this.highQ);   // one draw call per chunk
+      yield;
+      const grass = [];
+      if (this.highQ && hasGrass(biome)) {      // tufts along the verges, thinning out away from the road
+        for (let t = 0; t < 900 && grass.length < 260; t++) {
+          const x = x0 + (rand() - 0.5) * CHUNK, z = z0 + (rand() - 0.5) * CHUNK, near = W.nearestGlobal(x, z, 1);
+          if (near.idx < 0) continue;
+          const off = near.dist - W.samples[near.idx].hw;
+          if (off < 3.2 || off > 4 + rand() * 26 || coastDist(x, z) < 60 || W.rivers.dist(x, z) < 2.5) continue;
+          grass.push([x, z, 0.8 + rand() * 0.8, rand() * 6.283, W.terrainHeight(x, z)]);
+        }
+        yield;
+      }
+      const veg = yield* vegetationSteps([[biome, trees, 'trees'], [biome, under, 'under'], [biome, grass, 'grass']], this.highQ);   // one draw call per chunk
       if (veg) group.add(veg);
+      yield;
     }
 
     // City blocks: buildings on lots between the streets
-    if (inCity) this._buildCityLots(chunk, x0, z0);
+    if (inCity) { this._buildCityLots(chunk, x0, z0); yield; }
     // Roadside props; the solid ones join the chunk's colliders
     const props = this.propsByChunk.get(this._chunkKey(cx, cz));
     if (props) {
       this.propKit.build(group, props);
       for (const p of props) chunk.buildings.push(...p.colliders);
+      yield;
     }
     // Terrain, plants, buildings and props share their materials with every other chunk:
     // move them into the world's batches (one draw call per material for all chunks).
@@ -528,34 +649,24 @@ export class Horizon {
   _buildCityLots(chunk, x0, z0) {
     const W = this.world;
     if (!this.facadeMats) {
-      this.facadeMats = [0x9aa4b4, 0x6f8aa8, 0xb9ad98, 0x7c7f88].map(c => new THREE.MeshStandardMaterial({ map: makeFacadeTexture(c), roughness: 0.55, metalness: 0.15 }));
-      // the outskirts: corrugated warehouses and brick shopfronts
-      this.warehouseMats = [0x8e9aa3, 0x6d7f74, 0xa58b6a].map(c => new THREE.MeshStandardMaterial({ map: makeWarehouseTexture(c), roughness: 0.7, metalness: 0.25 }));
-      this.shopMats = [0x9a5a44, 0xb9a27e, 0x7a6e66].map(c => new THREE.MeshStandardMaterial({ map: makeShopTexture(c), roughness: 0.8, metalness: 0.05 }));
-      this.roofMat = new THREE.MeshStandardMaterial({ color: 0x4a4d55, roughness: 1 });
-      for (const m of [...this.facadeMats, ...this.warehouseMats, ...this.shopMats, this.roofMat]) m.userData.shared = true;   // reused by every city chunk
+      this.facadeMats = { office: facadeMaterial('office'), shop: facadeMaterial('shop'), warehouse: facadeMaterial('shed') };
+      this.roofMat = addDetail(new THREE.MeshStandardMaterial({ color: 0x77787a, roughness: 1 }), { mix: [0, 0.6, 0.4], amount: 0.5 });
+      this.plantMat = new THREE.MeshStandardMaterial({ color: 0xa8abae, roughness: 0.6, metalness: 0.3 });   // machines on the roofs
+      for (const m of [...Object.values(this.facadeMats), this.roofMat, this.plantMat]) m.userData.shared = true;   // reused by every city chunk
     }
     const holder = new THREE.Group();   // merged per material below: one draw call per facade
     for (const b of W.buildings) {
       if (Math.abs(b.x - x0) > CHUNK / 2 || Math.abs(b.z - z0) > CHUNK / 2) continue;
       const { w, d, h } = b;
       const geo = new THREE.BoxGeometry(w, h, d);
-      const uv = geo.attributes.uv;
-      for (let v = 0; v < uv.count; v++) {
-        const face = Math.floor(v / 4);
-        const su = face < 2 ? d : face < 4 ? w : w, sv = face < 2 ? h : face < 4 ? d : h;
-        // office facades repeat a 4 m × 3.6 m window bay; outskirts walls take their texture
-        // once over the full height (a shopfront at street level), every 10 m along
-        if (b.style === 'office' || !b.style) uv.setXY(v, uv.getX(v) * su / 4, uv.getY(v) * sv / 3.6);
-        else uv.setXY(v, uv.getX(v) * su / 10, uv.getY(v) * (face < 2 || face > 3 ? 1 : sv / 10));
-      }
-      const mats = b.style === 'warehouse' ? this.warehouseMats : b.style === 'shop' ? this.shopMats : this.facadeMats;
-      const facade = mats[Math.floor(b.mat * mats.length)];
+      const style = this.facadeMats[b.style] ? b.style : 'office', facade = this.facadeMats[style], seed = Math.floor(b.mat * 997);
+      facadeUV(geo, w, h, d, style === 'warehouse' ? 'shed' : style, seed);
       const m = new THREE.Mesh(geo, [facade, facade, this.roofMat, this.roofMat, facade, facade]);
       const gy = W.terrainHeight(b.x, b.z);
       m.position.set(b.x, gy + h / 2 - 0.4, b.z);
       m.rotation.y = b.rot;
       holder.add(m);
+      this._roof(m, w, d, h, style, seed);
       chunk.buildings.push(b);
     }
     mergeByMaterial(chunk.group, holder);
@@ -574,6 +685,19 @@ export class Horizon {
     if (park) chunk.group.add(park);
   }
 
+  /** The edge round a flat roof and what stands on it (children of the building `m`). */
+  _roof(m, w, d, h, style, seed) {
+    const add = (sx, sy, sz, x, y, z, mat) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); o.position.set(x, h / 2 + y, z); m.add(o); };
+    const t = 0.4, up = style === 'office' ? 1.1 : 0.7, r = (k) => ((seed * (k * 2 + 7) * 13) % 101) / 101;
+    for (const s of [-1, 1]) { add(w + t, up, t, 0, up / 2 - 0.3, s * d / 2, this.roofMat); add(t, up, d + t, s * w / 2, up / 2 - 0.3, 0, this.roofMat); }
+    if (style === 'office') {
+      add(w * (0.25 + r(1) * 0.2), 3.2, d * (0.25 + r(2) * 0.2), (r(3) - 0.5) * w * 0.35, 1.6, (r(4) - 0.5) * d * 0.35, this.roofMat);
+      if (h > 40) add(0.25, 9 + r(5) * 8, 0.25, (r(3) - 0.5) * w * 0.35, 7, (r(4) - 0.5) * d * 0.35, this.plantMat);
+    }
+    const n = style === 'warehouse' ? 4 : 3;
+    for (let i = 0; i < n; i++) add(1.8 + r(i + 6) * 1.6, 1.2, 1.6, (r(i + 10) - 0.5) * w * 0.7, 0.6, (r(i + 14) - 0.5) * d * 0.7, this.plantMat);
+  }
+
   // ------------------------------------------------------------ Game loop
   setPaused(p) { this.paused = p; if (p) this.audio.stopEngines(); else this._setupAudio(); }
 
@@ -584,6 +708,7 @@ export class Horizon {
     this.hud.hide();
     this.input.setTouchVisible(false);
     this.endDrift(true); this.zone = null;
+    this.street.cancel();
   }
 
   /** Back from an event: car parked at the event marker. */
@@ -597,15 +722,21 @@ export class Horizon {
     this._setupAudio();
     this.input.setTouchVisible(true, 'roam');
     this.prompt = null; this.promptCooldown = 2;
+    this.turfCheck();
   }
 
-  /** Fast travel to a marker. */
-  teleportTo(marker) {
+  /** Fast travel to a marker; the land there is built in steps, with `tick` awaited between them. */
+  async travelTo(marker, tick) {
+    this.street.cancel();
     this.placeAt(marker.idx, 4);
     this._updateRoute();
     this.endDrift(true); this.zone = null;
-    this._streamChunks(true); this._cullProps(true);
+    this._evictChunks();
+    this.batcher.compact();      // the old area's slots rarely fit the new one's pieces
+    await this._buildAll(tick, 0.05, 0.95);
+    this._cullProps(true);
     snapChaseCamera(this.camera, this.car, this.tmp2);
+    aimSun(this.sun, this.tmp2.copy(this.car.pos));
     this.promptCooldown = 2;
     this.hud.popup(marker.name.toUpperCase(), 'fast travel');
   }
@@ -618,8 +749,10 @@ export class Horizon {
 
   update(dt) {
     if (this.paused || this.suspended) return;
-    dt = Math.min(dt, 1 / 20);
+    dt = Math.min(dt, MAX_FRAME);
     this.time += dt;
+    this.seaTime.value = wind.value = this.time;
+    this.lights.update(dt, this.camera.position);
     const car = this.car;
     const p = this.profile;
     const ctl = getControl(p.settings.p1Control);
@@ -630,26 +763,27 @@ export class Horizon {
     const accept = this.input.justPressed('Enter') || this.input.justPressed('NumpadEnter') || this.input.justPressed('KeyE') || this._padJust(0);
     if ((this.input.justPressed('KeyM') || this.input.justPressed('Tab') || this._padJust(8))) this.requestMap = true;
     if (this.promptCooldown > 0) this.promptCooldown -= dt;
-    if (accept && this.prompt && this.promptCooldown <= 0) {
-      if (this.prompt.kind === 'event' && (this.prog.guide === 'event' || this.prog.guide === 'race')) this._guideStep('done');
-      this.onEvent(this.prompt);
-      return;
-    }
+    if (accept && this.prompt && this.promptCooldown <= 0) { this.acceptPrompt(); if (this.paused || this.suspended) return; }
 
     const prevIdx = car.trackIdx;
     const prevPos = this.tmp.copy(car.pos);
-    const steps = 2, sdt = dt / steps;
+    const steps = substeps(dt), sdt = dt / steps, env = this.env || (this.env = { track: this.world, live: true });
+    env.live = !this.hold;      // on the line before a boss race: engines running, wheels locked
+    let wall = 0;     // the hardest hit of the frame (each step starts its own at 0)
     for (let s = 0; s < steps; s++) {
-      car.update(sdt, { track: this.world, live: true });
+      car.update(sdt, env);
       this._collideWorld(car);
+      if (car.wallHit > wall) wall = car.wallHit;
     }
+    car.wallHit = wall;
     this.traffic.update(dt);
+    this.street.update(dt);
     // car-to-car hits: shake and sound scale with the change of speed (ΔV) the hit gave us
     this.crashCd = (this.crashCd || 0) - dt;
     if (car.carHit > 1.5) {
       this.camera.userData.shake = Math.max(this.camera.userData.shake, crashShake(car.carHit));
       this.audio.impact(car.carHit);
-      if (car.carHit > 6 && this.crashCd <= 0) { this.crashCd = 2; this.hud.toast(`Crash · ΔV ${Math.round(car.carHit * 3.6)} km/h`); }
+      if (car.carHit > 6 && this.crashCd <= 0) { this.crashCd = 2; this.hud.toast(`Crash · ΔV ${fmtSpeed(car.carHit * 3.6)}`); }
     }
     car.carHit = 0;
     const moved = Math.hypot(car.pos.x - prevPos.x, car.pos.z - prevPos.z);
@@ -657,13 +791,16 @@ export class Horizon {
 
     this._updateZones(car, prevIdx, dt);
     this._updateBoards(car);
-    this._updateMarkers(car);
+    this._updateMarkers(car, dt);
     this.routeTimer = (this.routeTimer || 0) - dt;
     if (this.waypoint && this.routeTimer <= 0) { this.routeTimer = 0.4; this._updateRoute(); }
 
     // Effects, camera, sound
-    this.fx.setViewport(this.viewport.h, this.camera.fov);
-    this.fx.update([car], dt);
+    this.fx.setViewport(this.viewport.h * this.renderer.getPixelRatio(), this.camera.fov);
+    const drivers = this.drivers || (this.drivers = []);
+    drivers.length = 0; drivers.push(car);
+    for (const r of this.street.rivals) if (!r.parked) drivers.push(r.car);
+    this.fx.update(drivers, dt);
     if (car.wallHit > 4) { this.camera.userData.shake = Math.min(0.6, car.wallHit * 0.05); this.audio.impact(car.wallHit); }
     updateChaseCamera(this.camera, car, dt, this.tmp2);
     aimSun(this.sun, this.tmp2.copy(car.pos));
@@ -673,7 +810,8 @@ export class Horizon {
       this.audio.updateRoad(this.engine, car.speed, car.offroad || dirt);
       // the traffic nearest the camera
       const e = this.camera.matrixWorld.elements, rl = Math.hypot(e[0], e[2]) || 1;
-      this.audio.updateCrowd(this.traffic.cars.map(t => ({ key: 'tr' + t.id, x: t.pos.x, z: t.pos.z, speedFrac: clamp(t.speed / 50, 0, 1), throttle: 0.4 })),
+      this.audio.updateCrowd([...this.street.rivals.map((r) => ({ key: 'cr' + r.id, x: r.car.pos.x, z: r.car.pos.z, speedFrac: clamp(r.car.speed / r.car.stats.maxSpeed, 0, 1), throttle: r.car.input.throttle })),
+        ...this.traffic.cars.map(t => ({ key: 'tr' + t.id, x: t.pos.x, z: t.pos.z, speedFrac: clamp(t.speed / 50, 0, 1), throttle: 0.4 }))],
         { x: this.camera.position.x, z: this.camera.position.z, rx: e[0] / rl, rz: e[2] / rl });
     }
     for (const ring of this.eventRings) ring.material.opacity = 0.45 + 0.3 * Math.sin(this.time * 3);
@@ -719,6 +857,20 @@ export class Horizon {
       let gz = coastDist(car.pos.x, car.pos.z + e) - coastDist(car.pos.x, car.pos.z - e);
       const gl = Math.hypot(gx, gz) || 1;
       push(gx / gl, gz / gl, DEEP - d);
+    }
+    // a river: you can wade in at the edge, the deep middle turns you back (a bridge is above it all)
+    const rv = this.world.rivers.at(car.pos.x, car.pos.z);
+    car.wade = 0;
+    if (rv && rv.d < 0) {
+      const s = this.world.samples[car.trackIdx];
+      if (!(s.br && Math.abs(this.world.lateral(car.pos, car.trackIdx)) < s.hw + 1.6)) {
+        const c = this.world.rivers.S[rv.i], side = Math.sign((car.pos.x - c.x) * -c.tz + (car.pos.z - c.z) * c.tx) || 1;
+        const deep = -rv.d;
+        car.wade = Math.min(1, deep / 4);
+        const drag = 1 - 0.022 * car.wade;
+        car.vel.x *= drag; car.vel.z *= drag; car.vf *= drag; car.vr *= drag;
+        if (deep > 5) push(-c.tz * side, c.tx * side, Math.min(1.2, deep - 5));
+      }
     }
     // buildings in the surrounding chunks (each is a box turned to face its street)
     const ccx = Math.floor(car.pos.x / CHUNK), ccz = Math.floor(car.pos.z / CHUNK);
@@ -799,7 +951,7 @@ export class Horizon {
     const best = kph > prev;
     if (best) this.prog.traps[t.id] = Math.round(kph);
     this.audio.lap();
-    this.hud.popup(`${Math.round(kph)} km/h · ${this._starStr(stars)}`, best ? (prev ? 'SPEED TRAP · NEW BEST' : 'SPEED TRAP') : `SPEED TRAP · best ${Math.round(prev)} km/h`);
+    this.hud.popup(`${fmtSpeed(kph)} · ${this._starStr(stars)}`, best ? (prev ? 'SPEED TRAP · NEW BEST' : 'SPEED TRAP') : `SPEED TRAP · best ${fmtSpeed(prev)}`);
     this._reward(stars - prevStars, 300);
   }
 
@@ -824,7 +976,7 @@ export class Horizon {
     const prevStars = this._stars(prev, z.stars);
     if (avg > prev) this.prog.zones[z.id] = Math.round(avg);
     this.audio.lap();
-    this.hud.popup(`${Math.round(avg)} km/h avg · ${this._starStr(stars)}`, avg > prev ? 'SPEED ZONE · NEW BEST' : `SPEED ZONE · best ${Math.round(prev)} km/h`);
+    this.hud.popup(`${fmtSpeed(avg)} avg · ${this._starStr(stars)}`, avg > prev ? 'SPEED ZONE · NEW BEST' : `SPEED ZONE · best ${fmtSpeed(prev)}`);
     this._reward(stars - prevStars, 300);
   }
 
@@ -834,6 +986,7 @@ export class Horizon {
     this.addXp(newStars * xpPerStar);
     this.profile.money += newStars * 250;
     this.hud.toast(`+${(newStars * 250).toLocaleString()} cr → wallet`);
+    this.turfCheck();
     this.saveState();
   }
 
@@ -868,12 +1021,13 @@ export class Horizon {
       this.audio.impact(6);
       this.hud.popup('BONUS BOARD', `${this.prog.boards.length} / ${this.world.boards.length} found`);
       this.addXp(BOARD_XP);
+      this.turfCheck();
       this.saveState();
     }
   }
 
   /** Discovery of markers and the "start event" prompt. */
-  _updateMarkers(car) {
+  _updateMarkers(car, dt = 1 / 60) {
     const W = this.world;
     this.prompt = null;
     for (const m of W.markers) {
@@ -891,13 +1045,16 @@ export class Horizon {
         if (ex * ex + ez * ez < r * r) this.prompt = m;
       } else if (m.kind === 'garage' && d2 < 9 * 9) this.prompt = m;
     }
+    // someone on the road wants to race, or a boss is waiting (not while a race is on)
+    if (this.street.busy) this.prompt = null;
+    if (!this.prompt && this.street.offer) this.prompt = { kind: 'street', ...this.street.offer };
     // guide: reaching the first event's ring moves the tour on; the last tip times out
-    this.guideTimer = (this.guideTimer || 0) + 1 / 60;
+    this.guideTimer = (this.guideTimer || 0) + dt;
     if (this.prog.guide === 'event' && this.prompt && this.prompt.kind === 'event') this._guideStep('race');
-    else if (this.prog.guide === 'race' && this.guideTimer > 14) this._guideStep('done');
+    else if ((this.prog.guide === 'race' || this.prog.guide === 'crews') && this.guideTimer > 18) this._guideStep('done');
     if (this.waypoint) {
       const d = Math.hypot(car.pos.x - this.waypoint.x, car.pos.z - this.waypoint.z);
-      if (d < 35) { this.hud.toast(`Arrived: ${this.waypoint.kind === 'custom' ? 'waypoint' : this.waypoint.name}`); this.setWaypoint(null); }
+      if (d < 35 && this.waypoint.kind !== 'street') { this.hud.toast(`Arrived: ${this.waypoint.kind === 'custom' ? 'waypoint' : this.waypoint.name}`); this.setWaypoint(null); }
     }
   }
 
@@ -913,19 +1070,54 @@ export class Horizon {
       zoneStars: stars(W.zones, 'zones'), zoneTotal: W.zones.length * 3,
       boards: P.boards.length, boardsTotal: W.boards.length,
       distance: P.stats.distance || 0,
-      discovered: P.discovered.length, markers: W.markers.length,
+      discovered: W.markers.filter((m) => P.discovered.includes(m.id)).length, markers: W.markers.length,
+      regions: this.turf.owned().length, regionsTotal: REGION_IDS.length, duels: P.stats.duels || 0,
     };
   }
 
   markerBest(m) {
     const P = this.prog;
-    if (m.kind === 'trap') return P.traps[m.id] ? `${P.traps[m.id]} km/h · ${this._starStr(this._stars(P.traps[m.id], m.stars))}` : 'Not set';
+    if (m.kind === 'trap') return P.traps[m.id] ? `${fmtSpeed(P.traps[m.id])} · ${this._starStr(this._stars(P.traps[m.id], m.stars))}` : 'Not set';
     if (m.kind === 'drift') return P.drifts[m.id] ? `${P.drifts[m.id].toLocaleString()} pts · ${this._starStr(this._stars(P.drifts[m.id], m.stars))}` : 'Not set';
-    if (m.kind === 'zone') return P.zones[m.id] ? `${P.zones[m.id]} km/h avg · ${this._starStr(this._stars(P.zones[m.id], m.stars))}` : 'Not set';
+    if (m.kind === 'zone') return P.zones[m.id] ? `${fmtSpeed(P.zones[m.id])} avg · ${this._starStr(this._stars(P.zones[m.id], m.stars))}` : 'Not set';
     if (m.kind === 'event') return P.events[m.id] ? `Best finish: P${P.events[m.id]}` : 'Not raced yet';
     if (m.kind === 'series') return this.seriesStatus(m.series).text;
+    if (m.kind === 'boss') return `Beat ${m.crew.boss} and ${this.regionName(m.region)} is yours`;
     if (m.kind === 'garage') return { hq: 'Your cars: switch, paint, upgrade', dealer: 'Browse and buy cars', tuning: 'Upgrade your car' }[m.type];
     return '';
+  }
+
+  // ------------------------------------------------------------ The Takeover
+  regionName(id) { return REGIONS.find((r) => r.id === id).name; }
+
+  /** Say what has just changed on the ground: percentages taken, a boss coming out. */
+  turfCheck() {
+    for (const c of this.turf.changes()) {
+      const name = this.regionName(c.region);
+      if (!c.ready) { if (c.to < 100) this.hud.toast(`${name}: ${c.to}% yours`); continue; }
+      const boss = this.street.bossMarker(c.region);
+      setTimeout(() => {
+        if (this.disposed) return;
+        this.hud.popup(`${c.crew.boss.toUpperCase()} IS OUT`, `The ${c.crew.name}' boss wants to race you for ${name}`, 4.5);
+        this.audio.beep(180, 0.5, 'sawtooth', 0.18);
+        if (!this.waypoint && !this.street.busy) this.setWaypoint(boss);
+      }, 1800);
+    }
+  }
+
+  /** A region has just become yours: its flags change colour. */
+  regionTaken(crew) { this.flags.refresh(); this.turf.changes(); this.hud.regionTimer = 0; return crew; }
+
+  /** Markers for the map and the radar: the world's own and the bosses who are out. */
+  markers() { return [...this.world.markers, ...this.street.bosses()]; }
+
+  /** Enter, or a tap on the prompt. */
+  acceptPrompt() {
+    const m = this.prompt;
+    if (!m) return;
+    if (m.kind === 'street') { this.promptCooldown = 0.6; this.prompt = null; this.street.accept(); return; }
+    if (m.kind === 'event' && (this.prog.guide === 'event' || this.prog.guide === 'race')) this._guideStep('done');
+    this.onEvent(m);
   }
 
   /** A championship's state for prompts and the map: { text, locked, next }. */
@@ -986,13 +1178,14 @@ export class Horizon {
 
   render() {
     const r = this.renderer;
-    r.setScissorTest(false);
-    r.setViewport(0, 0, this.viewport.w, this.viewport.h);
-    r.render(this.scene, this.camera);
+    drawViews(r, [{ scene: this.scene, camera: this.camera, x: 0, y: 0, w: this.viewport.w, h: this.viewport.h }]);
   }
 
   dispose() {
     this.audio.stopEngines();
+    this.disposed = true;
+    this.street.dispose();
+    this.flags.dispose(); this.lights.dispose();
     this.hud.dispose();
     this.fx.dispose();
     this.input.setTouchVisible(false);
@@ -1002,9 +1195,7 @@ export class Horizon {
     // materials shared between chunks are only reachable through loaded chunks: free them
     // directly in case none of the chunks that use them is loaded now
     this.propKit.dispose();
-    for (const m of [...(this.facadeMats || []), ...(this.warehouseMats || []), ...(this.shopMats || []), this.roofMat]) {
-      if (m) { m.map?.dispose(); m.dispose(); }
-    }
+    for (const m of [...Object.values(this.facadeMats || {}), this.roofMat, this.plantMat]) m?.dispose();
     releaseShadowTextures(this.renderer);
   }
 }
@@ -1092,57 +1283,43 @@ function disposeGroup(root, all = false) {
 
 /** Ground colour at a point from the region blend, height (snow) and a little noise. */
 const C = {
-  grass: new THREE.Color(0x4f8f3c), grassAlt: new THREE.Color(0x3f7530), forest: new THREE.Color(0x2f6a2a), desert: new THREE.Color(0xd4ab6e), desertAlt: new THREE.Color(0xb8865a),
-  rock: new THREE.Color(0x8d9196), snow: new THREE.Color(0xf0f4f8), city: new THREE.Color(0x707379), sand: new THREE.Color(0xe6d6a6), seabed: new THREE.Color(0x3b6f7a), coast: new THREE.Color(0x5f9a4a),
+  grass: new THREE.Color(0x6c9340), grassAlt: new THREE.Color(0x5a8236), forest: new THREE.Color(0x537838), desert: new THREE.Color(0xc99f67), desertAlt: new THREE.Color(0xb27f50),
+  rock: new THREE.Color(0x85827c), snow: new THREE.Color(0xe6ecf3), city: new THREE.Color(0x96948e), sand: new THREE.Color(0xd3c096), seabed: new THREE.Color(0x4b6b62), bank: { meadow: new THREE.Color(0x8d8468), forest: new THREE.Color(0x5a5342), desert: new THREE.Color(0xb27a4e) }, coast: new THREE.Color(0x7b9c4a), scree: new THREE.Color(0x6e7452),
 };
 const tmpC = new THREE.Color();
-function groundColor(W, x, z, h, out) {
+/** Ground colour at a point and, in `cover`, the shares of [grass, sand, rock, snow] for the ground shader. */
+function groundColor(W, x, z, h, out, cover) {
   const w = W.regionWeights(x, z);
-  const n = fbm(x, z, 60, 2, 21) * 0.5 + 0.5;
-  out.setRGB(0, 0, 0);
+  const n = fbm(x, z, 60, 2, 21) * 0.5 + 0.5, snow = smoothstep(150, 200, h + (n - 0.5) * 50);
+  const alp = tmpC.copy(C.scree).lerp(C.rock, smoothstep(40, 130, h + (n - 0.5) * 60)).lerp(C.snow, snow), green = 1 - smoothstep(40, 130, h);
+  out.setRGB(alp.r * w.alpine, alp.g * w.alpine, alp.b * w.alpine);
   const add = (c, k) => { if (k > 0.001) out.add(tmpC.copy(c).multiplyScalar(k)); };
   add(tmpC.copy(C.grass).lerp(C.grassAlt, n), w.grass);
   add(C.forest, w.forest);
   add(tmpC.copy(C.desert).lerp(C.desertAlt, n), w.desert);
-  add(tmpC.copy(C.rock).lerp(C.snow, smoothstep(150, 200, h)), w.alpine);
   add(C.city, w.city);
   add(C.coast, w.coast);
+  cover[0] = w.grass + w.forest + w.coast + w.alpine * green * (1 - snow); cover[1] = w.desert;
+  cover[2] = w.alpine * (1 - green) * (1 - snow);   // the city is paved
+  cover[3] = w.alpine * snow;
   // beaches all round the island (rocky under the mountains), sea bed beyond
   const cd = coastDist(x, z);
   const beach = 1 - smoothstep(25, 120, cd);
-  if (beach > 0) out.lerp(tmpC.copy(C.sand).lerp(C.rock, w.alpine * 0.85), beach);
-  if (cd < 0) out.lerp(C.seabed, smoothstep(0, -120, cd));
-  out.multiplyScalar(0.92 + n * 0.16);
-}
-
-function makeWorldRoadTexture(kind, width) {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d');
-  const base = new THREE.Color(ROAD_COLORS[kind] || 0x3a3a40);
-  ctx.fillStyle = `rgb(${base.r * 255 | 0},${base.g * 255 | 0},${base.b * 255 | 0})`;
-  ctx.fillRect(0, 0, 256, 256);
-  const img = ctx.getImageData(0, 0, 256, 256);
-  for (let i = 0; i < img.data.length; i += 4) { const n = (Math.random() - 0.5) * (kind === 'dirt' ? 40 : 6); img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n; }
-  ctx.putImageData(img, 0, 0);
-  if (kind !== 'dirt' && kind !== 'pad') {
-    // bold markings: solid edge lines; highways and main roads have four lanes (solid yellow
-    // centre, dashed white dividers), streets and lanes two (dashed white centre)
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.fillRect(5, 0, 6, 256); ctx.fillRect(245, 0, 6, 256);
-    if (kind === 'highway' || kind === 'road') {
-      ctx.fillStyle = 'rgba(255,205,40,0.95)'; ctx.fillRect(125, 0, 6, 256);
-      ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(65, 0, 5, 96); ctx.fillRect(186, 0, 5, 96);
-    } else {
-      ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(125, 0, 6, 96);
-    }
+  if (beach > 0) {
+    out.lerp(tmpC.copy(C.sand).lerp(C.rock, w.alpine * 0.85), beach);
+    for (let k = 0; k < 4; k++) cover[k] *= 1 - beach;
+    cover[1] += beach * (1 - w.alpine * 0.85); cover[2] += beach * w.alpine * 0.85;
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapT = THREE.RepeatWrapping; tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 8;
-  tex.userData.shared = true;
-  return tex;
+  if (cd < 0) out.lerp(C.seabed, smoothstep(0, -120, cd));
+  // river banks: pebbles and mud at the water's edge, red sand in the desert
+  const rv = W.rivers.at(x, z);
+  if (rv && rv.d < 13) {
+    const k = (1 - smoothstep(1, 13, rv.d)) * (1 - beach);
+    out.lerp(C.bank[rv.river.look], k);
+    for (let q = 0; q < 4; q++) cover[q] *= 1 - k;
+    cover[rv.river.look === 'forest' ? 2 : 1] += k;
+  }
+  out.multiplyScalar(0.92 + n * 0.16);
 }
 
 function textTexture(text, bg, fg, w = 1024, h = 128, font = 'italic 900 64px Arial') {
@@ -1193,7 +1370,7 @@ function makeSign(text, color, x, y, z, heading) {
 
 /** Tall translucent light beam marking a point of interest from afar. */
 function makeBeam(color, x, y, z, h) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.6, h, 10, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.6, h, 10, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false }));
   m.userData.beam = true;   // always drawn: see Horizon._cullProps
   m.position.set(x, y + h / 2, z);
   return m;
@@ -1208,61 +1385,6 @@ function makeBoardTexture() {
   ctx.fillText('XP', 256, 150);
   ctx.font = '700 44px Arial'; ctx.fillText('BONUS BOARD', 256, 262);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.userData.shared = true;
-  return t;
-}
-
-/** Corrugated metal siding with a big loading door every so often. */
-function makeWarehouseTexture(baseHex) {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-  const ctx = c.getContext('2d');
-  const b = new THREE.Color(baseHex);
-  ctx.fillStyle = `rgb(${b.r * 255 | 0},${b.g * 255 | 0},${b.b * 255 | 0})`; ctx.fillRect(0, 0, 64, 64);
-  for (let x = 0; x < 64; x += 4) { ctx.fillStyle = 'rgba(0,0,0,0.14)'; ctx.fillRect(x, 0, 1, 64); ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x + 2, 0, 1, 64); }
-  ctx.fillStyle = 'rgba(40,44,50,0.9)'; ctx.fillRect(18, 34, 28, 30);              // loading door
-  ctx.fillStyle = 'rgba(255,255,255,0.15)'; for (let y = 36; y < 64; y += 4) ctx.fillRect(18, y, 28, 1);
-  ctx.fillStyle = 'rgba(255,200,60,0.85)'; ctx.fillRect(0, 30, 64, 2);             // safety stripe
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.userData.shared = true;
-  return t;
-}
-
-/** Brick with a lit shopfront and an awning on the ground floor. */
-function makeShopTexture(baseHex) {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-  const ctx = c.getContext('2d');
-  const b = new THREE.Color(baseHex);
-  ctx.fillStyle = `rgb(${b.r * 255 | 0},${b.g * 255 | 0},${b.b * 255 | 0})`; ctx.fillRect(0, 0, 64, 64);
-  ctx.fillStyle = 'rgba(0,0,0,0.12)';
-  for (let y = 0; y < 64; y += 4) { ctx.fillRect(0, y, 64, 1); for (let x = (y / 4) % 2 ? 0 : 4; x < 64; x += 8) ctx.fillRect(x, y, 1, 4); }
-  ctx.fillStyle = 'rgba(255,236,190,0.9)'; ctx.fillRect(4, 40, 56, 22);             // shop window
-  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(30, 40, 3, 22);
-  const awning = ['#d1453b', '#2f7fb5', '#3a9a5b'][Math.floor(Math.random() * 3)];
-  ctx.fillStyle = awning; ctx.fillRect(0, 34, 64, 6);
-  ctx.fillStyle = 'rgba(30,40,60,0.85)'; for (const x of [10, 38]) ctx.fillRect(x, 10, 14, 12);   // upstairs windows
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.userData.shared = true;
-  return t;
-}
-
-function makeFacadeTexture(baseHex) {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-  const ctx = c.getContext('2d');
-  const b = new THREE.Color(baseHex);
-  ctx.fillStyle = `rgb(${b.r * 255 | 0},${b.g * 255 | 0},${b.b * 255 | 0})`; ctx.fillRect(0, 0, 64, 64);
-  for (let y = 4; y < 64; y += 16) for (let x = 4; x < 64; x += 16) {
-    const lit = Math.random() < 0.18;
-    ctx.fillStyle = lit ? 'rgba(255,240,200,0.9)' : 'rgba(30,40,60,0.85)';
-    ctx.fillRect(x, y, 8, 9);
-    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(x, y, 8, 2);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.userData.shared = true;
   return t;
 }
 

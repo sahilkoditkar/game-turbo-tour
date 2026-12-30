@@ -4,9 +4,11 @@
 // drift effects run unchanged on it. Rendering lives in horizon.js.
 import * as THREE from 'three';
 import { sampleSpline } from './track.js';
+import { Rivers } from './rivers.js';
+import { SampleGrid } from './grid.js';
 import { THEMES } from './tracks.js';
 import {
-  ROADS, REGIONS, EVENTS, TRAPS, DRIFTS, SPEEDZONES, BOARD_COUNT, WORLD_HALF, SEA_LEVEL, CITY, CITY_OUTSKIRTS, CITY_PLAZAS, cityNode, COAST, CHAMPIONSHIPS, GARAGES,
+  ROADS, REGIONS, EVENTS, TRAPS, DRIFTS, SPEEDZONES, BOARD_COUNT, RIVERS, WORLD_HALF, SEA_LEVEL, CITY, CITY_OUTSKIRTS, CITY_PLAZAS, cityNode, COAST, CHAMPIONSHIPS, GARAGES,
 } from './worlddef.js';
 import { getTrack } from './tracks.js';
 import { getSeries } from './data.js';
@@ -98,20 +100,47 @@ const ROAD_WIDEN = { highway: 1, road: 1.3, lane: 1.3, street: 1.15, dirt: 1.15 
 function widened(def) { return { ...def, width: +(def.width * (ROAD_WIDEN[def.kind] ?? 1)).toFixed(2) }; }
 
 export class World {
-  constructor() {
+  /**
+   * Build the island. It takes a second or so on a laptop and several on a phone, so
+   * `World.create` runs the same steps with a pause between them for a progress bar.
+   */
+  constructor(steps = null) {
     // A daytime theme for the shared systems (fx, lights). Ground colours per region are in horizon.js.
     this.theme = { ...THEMES.grass, name: 'horizon' };
     this.open = false;
     this.spacing = SPACING;
     this.half = WORLD_HALF;
+    const build = this._build();
+    if (steps) steps.push(build); else while (!build.next().done);
+  }
+
+  /** The build as a generator: yields a short label before each step. */
+  *_build() {
+    yield 'Laying out the roads';
+    this.rivers = new Rivers(RIVERS, (x, z) => this.baseHeight(x, z), WORLD_HALF);
     this._buildRoads();
     this._buildGrid();
+    yield 'Joining the junctions';
     this._reconcileJunctions();
+    yield 'Paving';
     this._finishSamples();
+    this._findBridges();
     this._buildGraph();
+    yield 'Building the city';
     this._buildCity();
+    yield 'Placing events';
     this._placeItems();
+    yield 'Planting villages and farms';
     this._placeProps();
+  }
+
+  /** The same world, built with `tick(label, fraction)` awaited between steps. */
+  static async create(tick) {
+    const steps = [], w = new World(steps);
+    const N = 6;
+    let i = 0;
+    for (const label of steps[0]) await tick(label, i++ / N);
+    return w;
   }
 
   // ------------------------------------------------------------ Regions & terrain
@@ -126,7 +155,7 @@ export class World {
       w[r.id] = 1 - smoothstep(r.r, r.r + r.soft, d);
       sum += w[r.id];
     }
-    w.coast = smoothstep(1350, 2150, z) * (1 - w.city);
+    w.coast = smoothstep(1350, 2150, z + 260 * fbm(x, z, 640, 2, 14)) * (1 - w.city);   // the edge winds along instead of running straight
     sum += w.coast;
     if (sum > 1) { for (const k in w) w[k] /= sum; sum = 1; }
     w.grass = 1 - sum;
@@ -165,7 +194,8 @@ export class World {
    * back to the natural ground), natural elsewhere.
    */
   terrainHeight(x, z) {
-    const base = this.baseHeight(x, z);
+    const rv = this.rivers.at(x, z);
+    const base = rv ? this.rivers.carve(rv, this.baseHeight(x, z)) : this.baseHeight(x, z);
     const near = this.nearestGlobal(x, z, 2);
     if (near.idx < 0) return this._onPads(x, z, base);
     const s = this.samples[near.idx];
@@ -176,13 +206,15 @@ export class World {
     let h;
     if (near.dist <= edge) h = ry - 0.12;
     else { const k = smoothstep(edge, edge + 45, near.dist); h = (ry - 0.12) * (1 - k) + base * k; }
+    // near a river the road stands on a bridge: the ground under it is the valley
+    if (rv) { const f = this.rivers.footing(rv, ry); h = base * (1 - f) + h * f; }
     h = this._onPads(x, z, h);
     // a levelled pad beside a road must never lift the ground over the road or its verge
     if (near.dist <= s.hw + 4) h = Math.min(h, ry - 0.12);
     return h;
   }
 
-  /** Level ground under buildings with a forecourt (Festival HQ): flat inside, blended out over 30 m. */
+  /** Level ground under buildings with a forecourt (the Home Garage): flat inside, blended out over 30 m. */
   _onPads(x, z, h) {
     for (const p of this.pads || []) {
       const d = Math.hypot(x - p.x, z - p.z);
@@ -257,7 +289,12 @@ export class World {
       const W = (i) => closed ? ((i % N) + N) % N : Math.max(0, Math.min(N - 1, i));
       // Height: natural ground smoothed along the road, with the grade limited.
       const h = new Float32Array(N);
-      for (let i = 0; i < N; i++) h[i] = this.baseHeight(pts[i][0], pts[i][1]);
+      for (let i = 0; i < N; i++) {
+        h[i] = this.baseHeight(pts[i][0], pts[i][1]);
+        // up onto a bridge: well clear of the water, with a gentle hump
+        const rv = this.rivers.at(pts[i][0], pts[i][1]);
+        if (rv && rv.d < 110) h[i] = Math.max(h[i], h[i] + (Math.max(h[i] + 1.6, rv.y + 5.4) - h[i]) * (1 - smoothstep(0, 110, rv.d)));
+      }
       smoothProfile(h, W, closed, 18); clampGrade(h, W, closed, SPACING * 0.10); smoothProfile(h, W, closed, 12); smoothProfile(h, W, closed, 6);
       const hw = def.width / 2;
       for (let i = 0; i < N; i++) {
@@ -280,13 +317,7 @@ export class World {
 
   _buildGrid() {
     this.cell = 40;
-    this.grid = new Map();
-    this.samples.forEach((s, i) => {
-      const key = `${Math.floor(s.p.x / this.cell)},${Math.floor(s.p.z / this.cell)}`;
-      let list = this.grid.get(key);
-      if (!list) { list = []; this.grid.set(key, list); }
-      list.push(i);
-    });
+    this.grid = new SampleGrid(this.samples, this.cell);
   }
 
   /** Where roads cross, pull both to a shared height so there is no step. */
@@ -298,9 +329,7 @@ export class World {
       const s = this.samples[i];
       const cx = Math.floor(s.p.x / this.cell), cz = Math.floor(s.p.z / this.cell);
       for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-        const list = this.grid.get(`${cx + dx},${cz + dz}`);
-        if (!list) continue;
-        for (const j of list) {
+        for (const j of this.grid.list(cx + dx, cz + dz)) {
           const o = this.samples[j];
           if (o.road <= s.road) continue;
           // plan distance only: the heights have not been matched yet, so a road coming
@@ -576,6 +605,27 @@ export class World {
     this.count = this.samples.length;
   }
 
+  /**
+   * Where roads cross rivers: this.bridges = [{ road, i0, i1 (first and last sample over the gap),
+   * river, mid }]. Those samples are flagged `br` and drop their verges.
+   */
+  _findBridges() {
+    this.bridges = [];
+    for (const road of this.roads) {
+      const gap = (i) => { const s = this.samples[i], h = this.rivers.at(s.p.x, s.p.z); return h && h.d < this.rivers.reach(s.p.y, h.y) ? h : null; };
+      for (let i = road.i0; i <= road.i1; i++) {
+        const h = gap(i);
+        if (!h) continue;
+        const b = { road, i0: i, i1: i, river: h.river, mid: i, water: h.y };
+        let best = h.d;
+        for (let q = gap(i); q; q = i < road.i1 ? gap(++i) : null) { b.i1 = i; if (q.d < best) { best = q.d; b.mid = i; b.water = q.y; } }
+        b.crosses = best < 0;
+        for (let k = b.i0; k <= b.i1; k++) { const s = this.samples[k]; s.br = true; s.noL = s.noR = true; }
+        this.bridges.push(b);
+      }
+    }
+  }
+
   /** Index wrap within a road: loops wrap, open roads clamp (or return -1 when `clamp` is false). */
   roadWrap(road, i, clamp = false) {
     const N = road.n;
@@ -616,25 +666,8 @@ export class World {
   sample(i) { return this.samples[this.wrap(i)]; }
 
   // ------------------------------------------------------------ Queries
-  /** Nearest sample to any world point using the grid. */
-  nearestGlobal(x, z, maxRing = 4) {
-    const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell);
-    let best = -1, bestD = Infinity;
-    for (let ring = 0; ring <= maxRing; ring++) {
-      for (let dx = -ring; dx <= ring; dx++) for (let dz = -ring; dz <= ring; dz++) {
-        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-        const list = this.grid.get(`${cx + dx},${cz + dz}`);
-        if (!list) continue;
-        for (const i of list) {
-          const s = this.samples[i];
-          const d = (s.p.x - x) * (s.p.x - x) + (s.p.z - z) * (s.p.z - z);
-          if (d < bestD) { bestD = d; best = i; }
-        }
-      }
-      if (best >= 0 && Math.sqrt(bestD) < ring * this.cell) break;
-    }
-    return { idx: best, dist: best >= 0 ? Math.sqrt(bestD) : Infinity };
-  }
+  /** Nearest road sample to any world point: { idx, dist } (idx -1 when none within maxRing 40 m cells). */
+  nearestGlobal(x, z, maxRing = 4) { return this.grid.nearest(x, z, maxRing); }
 
   /**
    * Track-compatible nearest sample. Sticky: while the car is still within the
@@ -736,7 +769,7 @@ export class World {
 
   // ------------------------------------------------------------ Garages & championship venues
   /**
-   * The garages (GARAGES). Festival HQ sits just past the festival start on the outside
+   * The garages (GARAGES). The Home Garage sits just past the gate on the ring road on the outside
    * of the ring; the others go to a quiet stretch of their road with clear ground for
    * the building on one side. Each marker sits on the forecourt in front of the door
    * (drive onto it and press Enter); `idx` is the road sample beside it (fast travel
@@ -749,7 +782,7 @@ export class World {
     this.pads = [];
     this.garages = [];
     const jpts = this.junctionPairs.map(([a]) => this.samples[a].p);
-    const taken = [this.hub, ...this.events, ...this.traps, ...[...this.drifts, ...this.zones].flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p])];
+    const taken = [this.gate, ...this.events, ...this.traps, ...[...this.drifts, ...this.zones].flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p])];
     const make = (def, idx, side) => {
       const L = LAYOUT[def.type], s = this.samples[idx];
       const at = (off) => ({ x: s.p.x + s.n.x * side * (s.hw + off), z: s.p.z + s.n.z * side * (s.hw + off) });
@@ -767,7 +800,7 @@ export class World {
       const far = L.bld + SIZE[def.type] / 2 + 6;
       for (let off = 2; off <= far; off += 4) for (const along of [-18, 0, 18]) {
         const x = s.p.x + s.n.x * side * (s.hw + off) + s.t.x * along, z = s.p.z + s.n.z * side * (s.hw + off) + s.t.z * along;
-        if (coastDist(x, z) < 50) return false;
+        if (coastDist(x, z) < 50 || this.rivers.dist(x, z) < 16) return false;
         const near = this.nearestGlobal(x, z, 2);
         if (near.idx >= 0 && this.samples[near.idx].road !== s.road && near.dist < this.samples[near.idx].hw + 10) return false;
         if (this.buildings.some(b => Math.hypot(b.x - x, b.z - z) < b.r + 8)) return false;
@@ -780,7 +813,7 @@ export class World {
     for (const def of GARAGES) {
       if (def.type === 'hq') {
         const ring = this.getRoad('ring');
-        const want = this.hub.idx + 75;
+        const want = this.gate.idx + 75;
         let idx = this.roadWrap(ring, want, true);
         for (let k = 0; k < 60; k++) { const q = this.roadWrap(ring, want + k, true); if (flat(ring, q)) { idx = q; break; } }
         const s = this.samples[idx];
@@ -803,7 +836,7 @@ export class World {
 
   /** A venue per championship on a quiet stretch of its road, with a gantry across it like an event. */
   _placeChampionships(roadside) {
-    const taken = [this.hub, ...this.garages, ...this.events, ...this.traps,
+    const taken = [this.gate, ...this.garages, ...this.events, ...this.traps,
       ...[...this.drifts, ...this.zones].flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p])];
     const jpts = this.junctionPairs.map(([a]) => this.samples[a].p);
     this.championships = CHAMPIONSHIPS.map(c => {
@@ -1019,7 +1052,7 @@ export class World {
       const pos = roadside(idx, e.side, 6);
       return { ...e, kind: 'event', idx, track, name: track.name, ...pos, heading: this.samples[idx].heading };
     });
-    this.hub = { id: 'hub', kind: 'hub', name: 'Horizon Festival', idx: this.indexAt('ring', 0), ...roadside(this.indexAt('ring', 0), 1, 8) };
+    this.gate = { idx: this.indexAt('ring', 0), ...roadside(this.indexAt('ring', 0), 1, 8) };
     this.traps = TRAPS.map(t => { const idx = this._itemIndex(t); const s = this.samples[idx]; return { ...t, kind: 'trap', name: 'Speed Trap', idx, x: s.p.x, z: s.p.z, y: s.p.y }; });
     const span = (z) => {
       const r = this.getRoad(z.road);
@@ -1042,24 +1075,26 @@ export class World {
     let tries = 0;
     while (this.boards.length < BOARD_COUNT && tries < 4000) {
       tries++;
-      const idx = Math.floor(rand() * this.count);
-      const s = this.samples[idx];
+      let idx = Math.floor(rand() * this.count), s = this.samples[idx];
       const side = rand() < 0.5 ? -1 : 1;
       const off = s.hw + 9 + rand() * 26;
-      const x = s.p.x + s.n.x * side * off, z = s.p.z + s.n.z * side * off;
+      const spot = () => [s.p.x + s.n.x * side * off, s.p.z + s.n.z * side * off];
+      let [x, z] = spot();
+      // out of a river: along the road to dry land
+      for (let k = 0; k < 12 && this.rivers.dist(x, z) < 14; k++) { idx = this.roadWrap(this.roadOf(idx), idx + 12, true); s = this.samples[idx]; [x, z] = spot(); }
       if (coastDist(x, z) < 70) continue;
       if (this.nearestGlobal(x, z, 1).dist < s.hw + 6) continue;
       if (x > CITY.x0 - 60 && x < CITY.x1 + 60 && z > CITY.z0 - 60 && z < CITY.z1 + 60) continue;
       if (this.boards.some(b => Math.hypot(b.x - x, b.z - z) < 250)) continue;
       this.boards.push({ id: `board-${this.boards.length}`, kind: 'board', name: 'Bonus Board', x, z, y: this.terrainHeight(x, z), heading: s.heading + Math.PI / 2 * side, idx });
     }
-    this.markers = [this.hub, ...this.garages, ...this.championships, ...this.events, ...this.traps, ...this.drifts, ...this.zones];
+    this.markers = [...this.garages, ...this.championships, ...this.events, ...this.traps, ...this.drifts, ...this.zones];
   }
 }
 
 // ------------------------------------------------------------ Roadside props
 const BILLBOARDS = [
-  { text: 'TURBO TOUR FESTIVAL', bg: '#ff5a1f', fg: '#fff' }, { text: 'DRIFT KINGS · RED MESA', bg: '#2a1440', fg: '#e3a7ff' },
+  { text: 'WHOSE ISLAND? · TURBO TOUR', bg: '#ff5a1f', fg: '#fff' }, { text: 'DRIFT KINGS · RED MESA', bg: '#2a1440', fg: '#e3a7ff' },
   { text: 'NEON NIGHTS · TURBO CITY', bg: '#0d1b3d', fg: '#3df2ff' }, { text: 'FROSTPEAK SKI LODGE', bg: '#e9f1f7', fg: '#1d3f66' },
   { text: 'AZURE SHORE RESORT', bg: '#1d7fc4', fg: '#fff' }, { text: 'TURBO COLA', bg: '#c8102e', fg: '#fff' },
   { text: 'GRIP TYRES', bg: '#111', fg: '#ffd23f' }, { text: 'MESA MOTORS', bg: '#d4ab6e', fg: '#3a2410' },
@@ -1083,6 +1118,7 @@ const KINDS = {
   sign: { w: [1, 1], d: [5.4, 5.4], h: [4.6, 4.6], solid: false },
   pole: { w: [0.5, 0.5], d: [0.5, 0.5], h: [9, 9], solid: true },
   rock: { w: [1.5, 5], d: [1.5, 5], h: [1, 3.5], solid: true },
+  lighthouse: { w: [9, 9], d: [9, 9], h: [30, 30], solid: true, map: true },
   hay: { w: [1.6, 1.6], d: [1.6, 1.6], h: [1.5, 1.5], solid: true },
 };
 
@@ -1094,18 +1130,35 @@ Object.assign(World.prototype, {
    * direction signs before junctions. All deterministic. Each prop: { kind, x, z, rot,
    * w, d, h, y, variant, colliders: [{ x, z, hw, hd, r, rot }] }.
    */
+  /** A bridge as one roadside prop: the line it follows for the builder (props.js) and solid parapets. */
+  _addBridge(b) {
+    const m = this.samples[b.mid].p, line = [], colliders = [], out = this.samples[b.mid].hw + 1.15;
+    for (let i = b.i0; i <= b.i1; i++) { const s = this.samples[i]; line.push({ x: s.p.x - m.x, y: s.p.y - m.y, z: s.p.z - m.z, nx: s.n.x, nz: s.n.z, bed: Math.min(s.p.y, this.terrainHeight(s.p.x, s.p.z)) - m.y }); }
+    for (let i = b.i0; i < b.i1; i += 3) {
+      const a = this.samples[i], c = this.samples[Math.min(b.i1, i + 3)], len = Math.hypot(c.p.x - a.p.x, c.p.z - a.p.z), rot = Math.atan2(c.p.x - a.p.x, c.p.z - a.p.z);
+      for (const side of [1, -1]) colliders.push({ x: (a.p.x + c.p.x) / 2 + a.n.x * side * out, z: (a.p.z + c.p.z) / 2 + a.n.z * side * out, hw: 0.45, hd: len / 2 + 0.2, r: len / 2 + 0.6, rot });
+    }
+    const type = b.road.kind === 'dirt' ? 'timber' : b.road.kind === 'lane' ? 'stone' : 'steel';
+    this.props.push({ kind: 'bridge', type, x: m.x, y: m.y, z: m.z, rot: 0, w: 1, d: 1, h: 1, r: 1, variant: 0, map: false, colliders, line, hw: this.samples[b.mid].hw, water: b.water - m.y, river: b.river.id });
+  },
+
   _placeProps() {
     const rand = mulberry32(4711);
     const R = (a, b) => a + (b - a) * rand();
     this.props = [];
     const grid = new Map();
     const cellOf = (x, z) => `${Math.floor(x / 30)},${Math.floor(z / 30)}`;
-    const avoid = [this.hub, ...this.events, ...this.traps, ...this.boards, ...this.championships,
+    const avoid = [this.gate, ...this.events, ...this.traps, ...this.boards, ...this.championships,
       ...this.garages.flatMap(g => [{ x: g.x, z: g.z, avoidR: 12 }, { x: g.building.x, z: g.building.z, avoidR: 22 }]),
       ...this.drifts.flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p]), ...this.zones.flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p])];
     const cityPad = 90;
     const free = (x, z, r, roadGap, coastGap = 35) => {
-      if (coastDist(x, z) < coastGap + r) return false;
+      if (coastDist(x, z) < coastGap + r || this.rivers.dist(x, z) < r + (roadGap < 6 ? 3 : 6)) return false;
+      // no buildings on the steep banks of a river
+      if (r > 2.5 && this.rivers.dist(x, z) < 70) {
+        const h = [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].map(([a, b]) => this.terrainHeight(x + a, z + b));
+        if (Math.max(...h) - Math.min(...h) > 2.2) return false;
+      }
       if (x > CITY.x0 - cityPad && x < CITY.x1 + cityPad && z > CITY.z0 - cityPad && z < CITY.z1 + cityPad) return false;
       const near = this.nearestGlobal(x, z, 2);
       if (near.idx >= 0 && near.dist - this.samples[near.idx].hw < r + roadGap) return false;
@@ -1145,6 +1198,13 @@ Object.assign(World.prototype, {
 
     // 0. The garage buildings (each model includes its forecourt out to the road)
     for (const g of this.garages) add(g.type, g.building.x, g.building.z, g.building.rot, { reach: g.building.reach, name: g.name });
+
+    // Lighthouses, one on each headland, and the bridges over the rivers
+    this.lighthouses = COAST.features.filter((f) => f.light).map((f) => {
+      const [x, z] = coastPointAt(f.a, -f.light);
+      return add('lighthouse', x, z, -f.a, { name: f.name, h: 30 });
+    });
+    for (const b of this.bridges) this._addBridge(b);
 
     // 1. Direction signs before junctions (placed first: they matter most)
     this.signs = [];
@@ -1274,6 +1334,16 @@ Object.assign(World.prototype, {
       const [x, z] = coastPointAt(th, -R(30, 55));
       const kind = rand() < 0.25 ? 'lifeguard' : 'hut';
       if (free(x, z, 3, 8, 12)) add(kind, x, z, -th);   // +x faces the sea
+    }
+
+    // Boulders along the rivers, some of them in the water
+    for (const r of this.rivers.list) for (let i = 4; i < r.samples.length - 8; i++) {
+      if (rand() > (r.look === 'meadow' ? 0.13 : 0.3)) continue;
+      const s = r.samples[i], side = rand() < 0.5 ? 1 : -1, off = s.hw + R(-3, 7), x = s.x - s.tz * side * off, z = s.z + s.tx * side * off;
+      const near = this.nearestGlobal(x, z, 1);
+      if (coastDist(x, z) < 40 || (near.idx >= 0 && near.dist < this.samples[near.idx].hw + 9)) continue;
+      const size = R(1.4, 3.6);
+      add('rock', x, z, rand() * Math.PI * 2, { w: size, d: size * R(0.7, 1), h: size * R(0.5, 0.8), tint: r.look === 'desert' ? 1 : 0 });
     }
 
     // 6. Rocks: boulders on the mountains and in the desert, a few in the forest

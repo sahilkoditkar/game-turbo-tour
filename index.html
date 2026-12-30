@@ -2,7 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover" />
+  <!-- Nothing is loaded from, or sent to, anywhere but this site. The hash is the import map below
+       (tests/site.test.mjs checks it); inline styles are allowed, inline scripts are not. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-IMakL3k+yyH0KWQ4RUAc4AlYeCmgJV2nryHjf2/BaOg='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Turbo Tour – Free 3D Racing Game in Your Browser (No Download)</title>
   <meta name="description" content="Free 3D car racing game you play in your browser, no download. Open-world free roam, 16 circuits, 2-player split screen, drifting and touch controls." />
   <link rel="canonical" href="https://sahilkoditkar.github.io/game-turbo-tour/" />
@@ -38,10 +42,39 @@
   <!-- without JavaScript the loading screen would never clear: show the About section instead -->
   <noscript><style>#loading { display: none; }</style></noscript>
   <script type="importmap">
-    { "imports": { "three": "./vendor/three.module.js" } }
+    { "imports": { "three": "./vendor/three.module.min.js" } }
   </script>
-  <link rel="modulepreload" href="./vendor/three.module.js" />
+  <!-- everything the menu needs, fetched at once instead of file by file as the imports are found (checked by tests/site.test.mjs) -->
+  <link rel="modulepreload" href="./vendor/three.module.min.js" />
   <link rel="modulepreload" href="./src/main.js" />
+  <link rel="modulepreload" href="./src/input.js" />
+  <link rel="modulepreload" href="./src/audio.js" />
+  <link rel="modulepreload" href="./src/ui.js" />
+  <link rel="modulepreload" href="./src/tracks.js" />
+  <link rel="modulepreload" href="./src/data.js" />
+  <link rel="modulepreload" href="./src/career.js" />
+  <link rel="modulepreload" href="./src/worlddef.js" />
+  <link rel="modulepreload" href="./src/save.js" />
+  <link rel="modulepreload" href="./src/format.js" />
+  <link rel="modulepreload" href="./src/dom.js" />
+  <link rel="modulepreload" href="./src/widgets.js" />
+  <link rel="modulepreload" href="./src/menunav.js" />
+  <link rel="modulepreload" href="./src/setup.js" />
+  <link rel="modulepreload" href="./src/trackart.js" />
+  <link rel="modulepreload" href="./src/settings.js" />
+  <link rel="modulepreload" href="./src/scenekit.js" />
+  <link rel="modulepreload" href="./src/look.js" />
+  <link rel="modulepreload" href="./src/post.js" />
+  <link rel="modulepreload" href="./src/studio.js" />
+  <link rel="modulepreload" href="./src/quality.js" />
+  <link rel="modulepreload" href="./src/loading.js" />
+  <link rel="modulepreload" href="./src/carmodels.js" />
+  <link rel="modulepreload" href="./src/surface.js" />
+  <link rel="modulepreload" href="./src/carkit.js" />
+  <link rel="modulepreload" href="./src/cardesigns.js" />
+  <link rel="modulepreload" href="./src/coachwork.js" />
+  <link rel="modulepreload" href="./src/takeover.js" />
+  <link rel="modulepreload" href="./src/wheels.js" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -86,8 +119,9 @@
   <div id="loading">
     <h1 class="logo">TURBO <span>TOUR</span></h1>
     <p class="tagline">Free 3D car racing game in your browser</p>
-    <div class="bar" aria-hidden="true"></div>
-    <div class="sub" role="status">Loading engine…</div>
+    <div class="bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+    <div class="sub" role="status">Loading</div>
+    <div class="tip"></div>
   </div>
 
   <!-- About the game: plain HTML so it works without JavaScript; the game moves it behind the
@@ -130,6 +164,7 @@
             <tr><td>Handbrake (drift)</td><td><kbd>Shift</kbd> / <kbd>Space</kbd></td><td><kbd>Right Shift</kbd> / <kbd>Right Ctrl</kbd></td><td>B / RB</td></tr>
             <tr><td>Reset to track</td><td><kbd>R</kbd></td><td><kbd>.</kbd></td><td>Y</td></tr>
             <tr><td>Pause</td><td><kbd>Esc</kbd></td><td><kbd>Esc</kbd></td><td>Start</td></tr>
+            <tr><td>Change camera</td><td><kbd>C</kbd></td><td></td><td>LB</td></tr>
             <tr><td>Free roam: map</td><td><kbd>M</kbd> / <kbd>Tab</kbd></td><td></td><td>Back / Select</td></tr>
             <tr><td>Free roam: start event</td><td><kbd>Enter</kbd> / <kbd>E</kbd></td><td></td><td>A</td></tr>
           </tbody>
@@ -148,7 +183,7 @@
       </details>
       <details>
         <summary>Does it work on mobile?</summary>
-        <p>Yes. On phones and tablets touch controls appear automatically. A recent device gives the smoothest frame rate; you can switch graphics to Low in Settings.</p>
+        <p>Yes. On phones and tablets touch controls appear automatically. The game picks graphics for your device and lowers the resolution when it can't keep up; you can also choose Low in Settings.</p>
       </details>
       <details>
         <summary>Can two people play?</summary>
@@ -156,7 +191,7 @@
       </details>
       <details>
         <summary>Where is my progress saved?</summary>
-        <p>In your browser's local storage on this device. Nothing is uploaded. Clearing site data or using a private window starts a fresh career.</p>
+        <p>In your browser's local storage on this device. Nothing is uploaded. Clearing site data or using a private window starts a fresh career, so Settings has a Save data tab where you can download a copy or move it to another device.</p>
       </details>
 
       <p class="about-links">Turbo Tour is open source: <a href="https://github.com/sahilkoditkar/game-turbo-tour">view the code on GitHub</a> ·

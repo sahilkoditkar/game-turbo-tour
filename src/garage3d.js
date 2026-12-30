@@ -1,18 +1,22 @@
 // The inside of a garage, drawn in 3D behind the garage menus: the car on a turntable in a
 // room themed per venue. The camera and the room stay put; dragging turns the turntable
 // (and the car on it), the wheel or a pinch zooms a little. Turbo Motors is a night-time
-// glass showroom looking out over Turbo City, Festival HQ the festival's own garage, a
+// glass showroom looking out over Turbo City, the Home Garage your own shed, a
 // tuning shop a workshop with tyre stacks and a lift.
 import * as THREE from 'three';
 import { buildCarMesh, disposeCarMesh } from './carmodels.js';
 import { releaseShadowTextures } from './scenekit.js';
+import { studioEnvironment, mirrorImage, studioFloor } from './studio.js';
+import { drawViews } from './post.js';
+
+const TMP2 = new THREE.Vector2();
 
 const THEMES = {
   dealer: {   // night showroom: glossy dark floor, cool white light, the city through the glass
     bg: 0x0a1020, fog: [26, 70], floor: 0x111827, floorRough: 0.28, floorMetal: 0.65, disc: 0x1e293b, accent: 0x38bdf8,
     hemi: [0xbfd7ff, 0x0f172a, 1.35], key: 2.6, rimColor: 0x38bdf8, rim: 1.8, exposure: 1.05, envBg: 0x26334a,
   },
-  hq: {       // the festival garage: dark polished concrete, orange festival light
+  hq: {       // your own garage: dark polished concrete, orange light
     bg: 0x0b0d12, fog: [18, 46], floor: 0x14161c, floorRough: 0.35, floorMetal: 0.5, disc: 0x1f2230, accent: 0xff5a1f,
     hemi: [0x8ab4ff, 0x1a1c24, 1.4], key: 2.6, rimColor: 0xff5a1f, rim: 2.2, exposure: 1.05, envBg: 0x2a3140,
   },
@@ -49,13 +53,19 @@ export class GarageStage {
     const fill = new THREE.DirectionalLight(0x9fc0ff, 0.6); fill.position.set(6, 2, 3); scene.add(fill);
 
     // the floor takes only a little of the reflection map: at full strength its light panels show as glare blobs
-    const floor = this._mesh(new THREE.CircleGeometry(60, 72), this._mat({ color: T.floor, roughness: T.floorRough, metalness: T.floorMetal, envMapIntensity: 0.15 }));
+    const floor = this._mesh(new THREE.RingGeometry(3.6, 60, 96), this._mat({ color: T.floor, roughness: 0.95, metalness: 0 }));
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
     // the turntable: a low disc with a glowing ring in the venue's colour; the car rides on it
     this.table = new THREE.Group();
-    const disc = this._mesh(new THREE.CylinderGeometry(3.7, 3.9, 0.14, 64), this._mat({ color: T.disc, roughness: 0.25, metalness: 0.6 }));
-    disc.position.y = 0.07; disc.receiveShadow = true;
-    this.table.add(disc);
+    const rim_ = this._mesh(new THREE.CylinderGeometry(3.7, 3.9, 0.14, 64, 1, true), this._mat({ color: T.disc, roughness: 0.35, metalness: 0.6 }));
+    rim_.position.y = 0.07;
+    // its top is polished: you see the car's mirror image through it, over a dark pit
+    const top = studioFloor({ color: new THREE.Color(T.disc).multiplyScalar(0.5), radius: 3.7, mirror: 0.24, roughness: 0.95 });
+    this.owned.push(top.geometry, top.material);
+    top.position.y = 0.14;
+    const pit = this._mesh(new THREE.CircleGeometry(4, 48), this._mat({ color: 0x07080a, roughness: 1 }));
+    pit.rotation.x = -Math.PI / 2; pit.position.y = -2;
+    this.table.add(rim_, top, pit);
     // a few marks on the disc so you can see it turn
     const mark = this._mat({ color: T.accent, emissive: T.accent, emissiveIntensity: 0.9 });
     for (let i = 0; i < 12; i++) {
@@ -70,20 +80,9 @@ export class GarageStage {
     scene.add(this.table);
     this['_room_' + this.type](scene, T);
 
-    // reflections for the paint: a soft room with a few light panels
-    const pm = new THREE.PMREMGenerator(renderer);
-    const env = new THREE.Scene();
-    env.add(new THREE.Mesh(new THREE.SphereGeometry(30, 16, 8), new THREE.MeshBasicMaterial({ color: T.envBg, side: THREE.BackSide })));
-    for (const [x, y, z] of [[10, 12, 6], [-8, 10, -6], [0, 14, -10], [12, 3, -8]]) {
-      const l = new THREE.Mesh(new THREE.BoxGeometry(8, 1, 14), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      l.position.set(x, y, z); l.lookAt(0, 0, 0); env.add(l);
-    }
-    const g = new THREE.Mesh(new THREE.CircleGeometry(30, 16), new THREE.MeshBasicMaterial({ color: 0x1a1c20 })); g.rotation.x = -Math.PI / 2; g.position.y = -1; env.add(g);
-    this.envRT = pm.fromScene(env, 0.03);   // a render target: free it with dispose() on the target, not its texture
-    this.envTex = this.envRT.texture;
-    scene.environment = this.envTex;
-    env.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
-    pm.dispose();
+    // reflections for the paint: light boxes in a room of the venue's colour
+    this.envRT = studioEnvironment(renderer, { wall: T.envBg, floor: T.floor, accent: T.accent });   // a render target: free it with dispose() on the target, not its texture
+    scene.environment = this.envRT.texture;
 
     this.camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
     this.pitch = 0.2; this.dist = 11.5;
@@ -161,7 +160,7 @@ export class GarageStage {
     this._box(44, 0.06, 0.12, strip, 0, 0.32, -13.6);
   }
 
-  /** Festival HQ: a big shed with roller doors, light bars overhead and the festival colours. */
+  /** The Home Garage: a big shed with roller doors, light bars overhead and your orange on the walls. */
   _room_hq(scene, T) {
     const wall = this._mat({ color: 0x1b1f29, roughness: 0.8, metalness: 0.2 });
     const door = this._mat({ color: 0x2a303d, roughness: 0.6, metalness: 0.5 });
@@ -213,8 +212,8 @@ export class GarageStage {
       this.meshes.set(key, m);
     }
     const sameShape = this.current && this.current.userData.key.split(':')[0] === shape;
-    if (this.current) this.pivot.remove(this.current);
-    this.pivot.add(m);
+    this.pivot.clear();
+    this.pivot.add(m, m.userData.twin || (m.userData.twin = mirrorImage(m)));
     this.current = m;
     if (!sameShape) this.pop = 0;   // a new car drops in; a repaint just swaps
   }
@@ -253,7 +252,8 @@ export class GarageStage {
   render() {
     const r = this.renderer, exp = r.toneMappingExposure;
     r.toneMappingExposure = this.theme.exposure;
-    r.render(this.scene, this.camera);
+    const size = r.getSize(TMP2);
+    drawViews(r, [{ scene: this.scene, camera: this.camera, x: 0, y: 0, w: size.x, h: size.y }]);
     r.toneMappingExposure = exp;
   }
 

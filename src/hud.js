@@ -1,6 +1,10 @@
-import { fmtTime } from './race.js';
+// Race HUD, one panel per player: position, lap, times and the gap to your best lap; the
+// running order with gaps in seconds; the circuit map; speed.
+import { fmtTime, fmtDelta, ordinal, speedNum, speedUnit } from './format.js';
+import { esc, setText, setClass, setFill } from './dom.js';
 
-const ORD = (n) => n + (['th', 'st', 'nd', 'rd'][((n % 100) - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+const MAP = 220;      // the circuit map is laid out in a square this many units across
+const ROWS = 5;
 
 export class HUD {
   constructor(nPlayers, track, cars, config) {
@@ -15,30 +19,33 @@ export class HUD {
       el.innerHTML = '';
       el.classList.toggle('hidden', i >= nPlayers);
       if (i >= nPlayers) continue;
+      const row = '<div class="hidden"><span class="n"></span><span class="who"></span><span class="gap"></span></div>';
       el.innerHTML = `
         <div class="top-left">
-          <div class="name">${config.players[i].name}</div>
+          <div class="name">${esc(config.players[i].name)}</div>
           <div class="pos"><b>-</b>${cars.length > 1 ? `<span class="of">/ ${cars.length}</span>` : ''}</div>
-          <div class="lap">${track.open ? 'STAGE <b></b><span></span>' : `LAP <b>0</b><span>/${config.laps}</span>`}</div>
-          <div class="time"><span>${track.open ? 'TIME' : 'LAP'}</span> <b>0:00.000</b></div>
-          <div class="time"><span>BEST</span> <b>--:--.---</b></div>
+          <div class="lap">${track.open ? 'STAGE <b></b><span></span>' : `LAP <b>1</b><span>/${config.laps}</span>`}</div>
+          <div class="time now"><span>TIME</span> <b>0:00.000</b> <i class="delta"></i></div>
+          <div class="time best"><span>BEST</span> <b>--:--.---</b></div>
         </div>
-        <div class="standings"></div>
+        <div class="standings">${cars.length > 1 ? row.repeat(ROWS + 1) : ''}</div>
         <div class="bottom-right">
-          <div class="speed"><b>0</b><small>km/h</small></div>
-          <div class="gear-bar"><i style="width:0%"></i></div>
+          <div class="speed"><b>0</b><small>${speedUnit()}</small></div>
+          <div class="gear-bar"><i></i></div>
         </div>
-        <canvas class="minimap" width="220" height="220"></canvas>
-        <div class="msg"><span class="main"></span><span class="sub"></span></div>
+        <canvas class="minimap" aria-hidden="true"></canvas>
+        <div class="msg" role="status"><span class="main"></span><span class="sub"></span></div>
         <div class="wrong hidden">⚠ WRONG WAY</div>`;
       const q = (sel) => el.querySelector(sel);
       this.panels.push({
-        el, pos: q('.pos b'), lap: q('.lap b'), lapSpan: q('.lap span'), lapTime: q('.time:nth-of-type(4) b'), best: q('.time:nth-of-type(5) b'),
+        el, pos: q('.pos b'), lap: q('.lap b'), lapSpan: q('.lap span'), lapTime: q('.time.now b'), delta: q('.delta'), best: q('.time.best b'),
         speed: q('.speed b'), bar: q('.gear-bar i'), map: q('.minimap'), msg: q('.msg'), msgMain: q('.msg .main'), msgSub: q('.msg .sub'),
         wrong: q('.wrong'), standings: q('.standings'), msgTimer: 0,
+        rows: [...el.querySelectorAll('.standings > div')].map((r) => ({ el: r, n: r.children[0], who: r.children[1], gap: r.children[2] })),
       });
+      if (cars.length <= 1) q('.standings').classList.add('hidden');
     }
-    this.standingsTimer = 0;
+    this.slowTimer = 0;
     this._prepMinimap();
   }
 
@@ -50,46 +57,66 @@ export class HUD {
       b.classList.add(vertical ? 'half-right' : 'half-bottom');
       this.divider.className = vertical ? 'vertical' : 'horizontal';
     } else this.divider.className = 'hidden';
+    this.mapSize = 0;    // the maps may have a new size: draw their backgrounds again
   }
 
   _prepMinimap() {
     const b = this.track.bounds;
     const pad = 16;
-    const size = 220;
     const w = b.maxX - b.minX, h = b.maxZ - b.minZ;
-    const scale = (size - pad * 2) / Math.max(w, h);
+    const scale = (MAP - pad * 2) / Math.max(w, h);
     this.mapScale = scale;
-    this.mapOff = { x: pad + (size - pad * 2 - w * scale) / 2 - b.minX * scale, z: pad + (size - pad * 2 - h * scale) / 2 - b.minZ * scale };
+    this.mapOff = { x: pad + (MAP - pad * 2 - w * scale) / 2 - b.minX * scale, z: pad + (MAP - pad * 2 - h * scale) / 2 - b.minZ * scale };
     this.mapPath = new Path2D();
     this.track.samples.forEach((s, i) => {
       const x = s.p.x * scale + this.mapOff.x, y = s.p.z * scale + this.mapOff.z;
       if (i === 0) this.mapPath.moveTo(x, y); else this.mapPath.lineTo(x, y);
     });
     if (!this.track.open) this.mapPath.closePath();
+    this.colors = new Map(this.cars.map((c) => [c, '#' + c.color.toString(16).padStart(6, '0')]));
+  }
+
+  /** The circuit itself never changes: drawn once at the canvas's real size, then copied. */
+  _mapBase(canvas) {
+    // reading the canvas's size forces a layout: only four times a second, or when the views change
+    if (this.mapSize && !this.mapCheck) return;
+    this.mapCheck = false;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const px = Math.max(40, Math.round((canvas.clientWidth || 150) * dpr));
+    if (this.mapSize === px) return;
+    this.mapSize = px;
+    for (const p of this.panels) p.map.width = p.map.height = px;
+    const c = this.mapBase = document.createElement('canvas'); c.width = c.height = px;
+    const ctx = c.getContext('2d');
+    ctx.scale(px / MAP, px / MAP);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 12; ctx.stroke(this.mapPath);
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 6.5; ctx.stroke(this.mapPath);
+    const mark = (s, color) => { ctx.fillStyle = color; ctx.fillRect(s.p.x * this.mapScale + this.mapOff.x - 4, s.p.z * this.mapScale + this.mapOff.z - 4, 8, 8); };
+    mark(this.track.samples[this.track.startIdx || 0], '#ff5a1f');
+    if (this.track.open) mark(this.track.samples[this.track.finishIdx], '#3ddc84');
   }
 
   _drawMinimap(p, me) {
-    const ctx = p.map.getContext('2d');
-    ctx.clearRect(0, 0, 220, 220);
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    ctx.strokeStyle = 'rgba(0,0,0,0.55)'; ctx.lineWidth = 11; ctx.stroke(this.mapPath);
-    ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 7; ctx.stroke(this.mapPath);
-    const s0 = this.track.samples[this.track.startIdx || 0];
-    ctx.fillStyle = '#fff';
-    ctx.fillRect(s0.p.x * this.mapScale + this.mapOff.x - 4, s0.p.z * this.mapScale + this.mapOff.z - 4, 8, 8);
-    if (this.track.open) { const sf = this.track.samples[this.track.finishIdx]; ctx.fillStyle = '#3ddc84'; ctx.fillRect(sf.p.x * this.mapScale + this.mapOff.x - 4, sf.p.z * this.mapScale + this.mapOff.z - 4, 8, 8); }
-    for (const c of this.cars) {
-      const x = c.pos.x * this.mapScale + this.mapOff.x, y = c.pos.z * this.mapScale + this.mapOff.z;
+    this._mapBase(p.map);
+    const ctx = p.map.getContext('2d'), px = this.mapSize, k = px / MAP;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, px, px);
+    ctx.drawImage(this.mapBase, 0, 0);
+    ctx.setTransform(k, 0, 0, k, 0, 0);
+    const dot = (c, r) => {
       ctx.beginPath();
-      ctx.arc(x, y, c === me ? 6 : c.isPlayer ? 5 : 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = '#' + c.color.toString(16).padStart(6, '0');
-      ctx.fill();
-      if (c === me) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke(); }
-    }
+      ctx.arc(c.pos.x * this.mapScale + this.mapOff.x, c.pos.z * this.mapScale + this.mapOff.z, r, 0, Math.PI * 2);
+      ctx.fillStyle = this.colors.get(c); ctx.fill();
+    };
+    ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1.5;
+    for (const c of this.cars) if (c !== me) { dot(c, c.isPlayer ? 6 : 4.5); ctx.stroke(); }
+    dot(me, 7.5);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5; ctx.stroke();
   }
 
   showCountdown(text, go = false) {
-    this.center.innerHTML = `<div class="count ${go ? 'go' : ''}">${text}</div>`;
+    this.center.innerHTML = `<div class="count ${go ? 'go' : ''}">${esc(text)}</div>`;
     clearTimeout(this._cdTimer);
     this._cdTimer = setTimeout(() => { this.center.innerHTML = ''; }, go ? 900 : 1000);
   }
@@ -97,38 +124,55 @@ export class HUD {
   flash(playerIndex, main, sub = '') {
     const p = this.panels[playerIndex];
     if (!p) return;
-    p.msgMain.textContent = main; p.msgSub.textContent = sub;
-    p.msg.classList.add('show');
+    setText(p.msgMain, main); setText(p.msgSub, sub);
+    setClass(p.msg, 'show', true);
     p.msgTimer = 2.2;
   }
 
   update(race, dt) {
-    this.standingsTimer -= dt;
-    const doStandings = this.standingsTimer <= 0;
-    if (doStandings) this.standingsTimer = 0.3;
-    race.players.forEach((car, i) => {
-      const p = this.panels[i];
-      if (!p) return;
-      p.pos.textContent = ORD(car.rank);
+    this.slowTimer -= dt;
+    const slow = this.slowTimer <= 0;     // the running order: readable, not flickering
+    if (slow) { this.slowTimer = 0.25; this.mapCheck = true; }
+    for (let i = 0; i < race.players.length; i++) {
+      const p = this.panels[i], car = race.players[i];
+      if (!p) continue;
+      setText(p.pos, ordinal(car.rank));
       if (race.track.open) {
         const remain = Math.max(0, (race.track.finishIdx - car.trackIdx) * race.track.spacing / 1000);
-        p.lap.textContent = car.finished ? 'DONE' : `${remain.toFixed(1)} km`;
-        p.lapSpan.textContent = car.finished ? '' : ' to go';
-      } else p.lap.textContent = Math.min(race.config.laps, Math.max(0, car.lap));
-      p.lapTime.textContent = race.state === 'countdown' ? '0:00.000' : fmtTime(car.finished ? car.finishTime : race.time - car.lapStart);
-      p.best.textContent = fmtTime(car.bestLap);
-      const kmh = Math.round(car.speed * 3.6);
-      p.speed.textContent = kmh;
-      p.bar.style.width = `${Math.min(100, (car.speed / car.stats.maxSpeed) * 100)}%`;
-      p.wrong.classList.toggle('hidden', !car.wrongWay);
-      if (p.msgTimer > 0) { p.msgTimer -= dt; if (p.msgTimer <= 0) p.msg.classList.remove('show'); }
+        setText(p.lap, car.finished ? 'DONE' : `${remain.toFixed(1)} km`);
+        setText(p.lapSpan, car.finished ? '' : ' to go');
+      } else setText(p.lap, Math.min(race.config.laps, Math.max(1, car.lap)));
+      setText(p.lapTime, race.state === 'countdown' ? '0:00.000' : fmtTime(car.finished ? car.finishTime : Math.max(0, race.time - car.lapStart)));
+      setText(p.best, fmtTime(car.bestLap));
+      setText(p.speed, speedNum(car.speed * 3.6));
+      setFill(p.bar, car.speed / car.stats.maxSpeed);
+      setClass(p.wrong, 'hidden', !car.wrongWay);
+      if (p.msgTimer > 0) { p.msgTimer -= dt; if (p.msgTimer <= 0) setClass(p.msg, 'show', false); }
       this._drawMinimap(p, car);
-      if (doStandings) {
-        const list = race.ranking || race.cars;
-        const top = list.slice(0, 5);
-        if (!top.includes(car)) top.push(car);
-        p.standings.innerHTML = top.map(c => `<div class="${c === car ? 'me' : ''}"><span>${c.rank}</span><span>${c.name}</span>${c.finished ? '<span>🏁</span>' : ''}</div>`).join('');
+      if (slow) {
+        const d = car.delta;
+        setText(p.delta, d === null || d === undefined ? '' : fmtDelta(d, 2));
+        setClass(p.delta, 'up', d > 0); setClass(p.delta, 'down', d < 0);
+        this._standings(p, race, car);
       }
+    }
+  }
+
+  /** The leader, then the cars around you, with the gap to you in seconds. */
+  _standings(p, race, me) {
+    if (!p.rows.length) return;
+    const list = race.ranking || race.cars, n = list.length;
+    const mine = list.indexOf(me);
+    let from = Math.max(1, Math.min(mine - 2, n - (ROWS - 1)));
+    const show = [list[0]];
+    for (let k = from; k < n && show.length < ROWS; k++) show.push(list[k]);
+    p.rows.forEach((r, k) => {
+      const c = show[k];
+      setClass(r.el, 'hidden', !c);
+      if (!c) return;
+      setClass(r.el, 'me', c === me);
+      setText(r.n, c.rank); setText(r.who, c.name);
+      setText(r.gap, race.state === 'countdown' ? '' : c === me ? (c.finished ? 'done' : '') : gapText(race.gapTime(c, me)));
     });
   }
 
@@ -137,4 +181,11 @@ export class HUD {
     this.center.innerHTML = '';
     for (const p of this.panels) p.el.innerHTML = '';
   }
+}
+
+/** Positive: that car is ahead of you by so many seconds. */
+function gapText(t) {
+  if (!Number.isFinite(t)) return '';
+  const a = Math.abs(t);
+  return `${t > 0 ? '−' : '+'}${a >= 60 ? '60' : a.toFixed(1)}`;
 }

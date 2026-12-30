@@ -1,4 +1,4 @@
-// Open-world ("Horizon") definition: regions, the road network, and everything
+// Open-world definition: regions, the road network, and everything
 // placed along it. Coordinates are metres; +x is east, +z is south (so the map
 // draws z downward). The world is an island about 6 km across, centred on the origin.
 //
@@ -13,20 +13,41 @@ export const SEA_LEVEL = -7;
 /**
  * The coastline: a rounded square (superellipse) with these half-sizes, pushed out
  * by low-frequency wobble, a few headlands and pulled in by one bay. See coastDist
- * in world.js. Headlands/bays are { a: angle (atan2(z, x)), w: angular width, d: metres }.
+ * in world.js. Headlands/bays are { a: angle (atan2(z, x)), w: angular width, d: metres,
+ * light: a lighthouse stands this many metres in from the tip }.
  */
 export const COAST = {
   east: 2960, west: 2960, north: 2985, south: SEA_Z, power: 4.6,
   features: [
-    { name: 'Lighthouse Point', a: 2.29, w: 0.11, d: 300 },    // south-west headland
-    { name: 'Driftwood Head', a: -2.72, w: 0.12, d: 200 },     // west-north-west
-    { name: 'Sunset Cape', a: 0.26, w: 0.09, d: 230 },         // east
+    { name: 'Lighthouse Point', a: 2.29, w: 0.11, d: 300, light: 70 },    // south-west headland
+    { name: 'Driftwood Head', a: -2.72, w: 0.12, d: 200, light: 60 },     // west-north-west
+    { name: 'Sunset Cape', a: 0.26, w: 0.09, d: 230, light: 62 },         // east
     { name: 'Crescent Bay', a: -0.79, w: 0.13, d: -330 },      // north-east corner, cut into the land
-    { name: 'Gull Spit', a: 1.32, w: 0.05, d: 170 },           // a narrow spit on the south coast
-    { name: 'Frost Point', a: -1.78, w: 0.1, d: 240 },         // under the mountains in the north
+    { name: 'Gull Spit', a: 1.32, w: 0.05, d: 170, light: 58 },           // a narrow spit on the south coast
+    { name: 'Frost Point', a: -1.78, w: 0.1, d: 240, light: 60 },         // under the mountains in the north
     { name: 'Seal Cove', a: 2.97, w: 0.07, d: -170 },          // a small cove on the west coast
   ],
 };
+
+/**
+ * Rivers, from the spring to the sea: [x, z, half width in metres]. A half width over 45 makes a
+ * lake. The water finds its own level under the land (rivers.js), and every road that crosses one
+ * gets a bridge (World._findBridges), so keep them clear of junctions and event markers.
+ */
+export const RIVERS = [
+  // out of the mountains, through two lakes in the meadows, to the south shore
+  { id: 'silver', name: 'Silver River', look: 'meadow',
+    points: [[-560, -1560, 9], [-470, -1330, 11], [-360, -1080, 13], [-390, -860, 14], [-520, -650, 15], [-560, -420, 16], [-450, -190, 17], [-400, 60, 18], [-390, 300, 20],
+      [-250, 500, 40], [-180, 620, 70], [-195, 725, 34], [-222, 820, 18], [-280, 925, 26], [-345, 1070, 92], [-345, 1300, 96], [-370, 1470, 44], [-410, 1610, 20], [-420, 1760, 20], [-450, 1960, 21],
+      [-510, 2160, 22], [-525, 2330, 23], [-505, 2500, 28], [-490, 2640, 40], [-480, 2760, 60]] },
+  // a dark forest stream from a small lake to the west coast
+  { id: 'pine', name: 'Pine Water', look: 'forest',
+    points: [[-1960, -1500, 50], [-1960, -1420, 50], [-1930, -1300, 14], [-1850, -1080, 13], [-1900, -860, 14], [-2060, -680, 15], [-2290, -560, 16], [-2480, -420, 17], [-2660, -330, 18], [-2850, -300, 22], [-3000, -280, 34], [-3170, -265, 60]] },
+  // from the foothills into the desert, where it has cut a gorge
+  { id: 'copper', name: 'Copper River', look: 'desert',
+    points: [[420, -1330, 10], [390, -1100, 12], [440, -880, 16], [500, -680, 46], [540, -600, 46], [680, -500, 16], [900, -440, 15], [1110, -405, 16], [1300, -395, 17], [1500, -385, 18], [1690, -345, 19], [1800, -260, 19], [1880, -110, 20], [2010, 60, 21],
+      [2220, 130, 21], [2420, 80, 21], [2620, 60, 23], [2820, 130, 30], [2960, 200, 42], [3080, 240, 60]] },
+];
 
 /** Regions blend by distance from a centre; `grass` is whatever is left over. */
 export const REGIONS = [
@@ -85,15 +106,15 @@ const bezier = (p0, p1, p2, p3) => (t) => {
 };
 
 function cityStreets() {
-  const NS = ['Harbour St', 'Festival Ave', 'Turbo Blvd', 'North Gate Rd', 'Dock Lane', 'Skyline Dr'];
+  const NS = ['Harbour St', 'Foundry Ave', 'Turbo Blvd', 'North Gate Rd', 'Dock Lane', 'Skyline Dr'];
   const EW = ['Grand Avenue', 'Market St', 'Union St', 'Harbour Road', 'Beacon St', 'Cannery Row'];
-  // Festival Ave and Beacon St stop short and sweep into each other: one quarter-ellipse
-  // arc from Festival Ave heading south to Beacon St heading east, each street taking
+  // Foundry Ave and Beacon St stop short and sweep into each other: one quarter-ellipse
+  // arc from Foundry Ave heading south to Beacon St heading east, each street taking
   // half, so they meet mid-bend
   const S = node(1, 3), E = node(2, 4);
   const kx = 0.55 * (E[0] - S[0]), kz = 0.55 * (E[1] - S[1]);   // 0.55: a near-circular bend
   const arc = bezier(S, off(S, 0, kz), off(E, -kx, 0), E);
-  const arcFestival = [0.125, 0.25, 0.375, 0.5].map(arc);
+  const arcFoundry = [0.125, 0.25, 0.375, 0.5].map(arc);
   const arcBeacon = [0.5, 0.625, 0.75, 0.875].map(arc);
   // Three outer corners are rounded (Harbour St meets Grand Avenue square on, in the north-west,
   // where Grand Avenue runs on west): a quarter-circle from CORNER_R before the crossing
@@ -124,7 +145,7 @@ function cityStreets() {
     if (b === 5) pts.push(off(pts[pts.length - 1], 0, 26)); else pts.push(off(pts[pts.length - 1], 0, 8));
     if (i === 3) pts.splice(pts.length - 1, 1, [node(2, 5)[0] + 35, 2300]);                         // south to the coast highway
     if (i === 3) pts.splice(0, 1, [1755, 834], [1905, 960], off(node(3, 0), -22, -160));                 // north out to the ring road, meeting Sunflower Lane
-    if (i === 1) pts.splice(pts.length - 1, 1, ...arcFestival);                                            // curves round into Beacon St
+    if (i === 1) pts.splice(pts.length - 1, 1, ...arcFoundry);                                            // curves round into Beacon St
     if (i === 0) pts.splice(pts.length - 2, 2, ...firstHalf.map(sw));                                      // rounded south-west corner
     if (i === 5) pts.splice(0, 2, ...secondHalf.map(ne));                                                  // rounded north-east corner
     if (i === 5) pts.splice(pts.length - 2, 2, ...secondHalf.map(se).reverse());                           // rounded south-east corner
@@ -139,7 +160,7 @@ function cityStreets() {
     if (j === 0) pts.splice(0, 1, [1262, 1290], off(node(0, 0), -110, -4));        // west to the ring road
     if (j === 4) pts.splice(pts.length - 1, 1, off(node(5, 4), 160, -6), [2694, node(5, 4)[1] - 4]);  // east to the coast highway
     if (j === 3) pts.splice(0, 1, [180, 1958], [430, 1965], [820, 1935], [1250, 1830]);                   // west across the farms to Meridian Road
-    if (j === 4) pts.splice(0, 1, ...arcBeacon);                                                           // curves round into Festival Ave
+    if (j === 4) pts.splice(0, 1, ...arcBeacon);                                                           // curves round into Foundry Ave
     if (j === 0) pts.splice(pts.length - 2, 2, ...firstHalf.map(ne));                                      // rounded north-east corner
     if (j === 5) pts.splice(0, 2, ...secondHalf.map(sw));                                                  // rounded south-west corner
     if (j === 5) pts.splice(pts.length - 2, 2, ...firstHalf.map(se));                                      // rounded south-east corner
@@ -162,7 +183,7 @@ function cityStreets() {
  * instead of curving through the neighbouring points.
  */
 export const ROADS = [
-  { id: 'ring', name: 'Horizon Ring', kind: 'highway', width: 20, closed: true, points: ring() },
+  { id: 'ring', name: 'Island Ring', kind: 'highway', width: 20, closed: true, points: ring() },
   // leaves the ring in the west, runs down the west coast, along the south shore
   // past the city and back up the east side to the ring
   { id: 'coast', name: 'Shoreline Highway', kind: 'highway', width: 18,
@@ -240,14 +261,14 @@ export const CHAMPIONSHIPS = [
 ];
 
 /**
- * Garages on the island. Festival HQ (your cars: switch, paint, upgrade) sits just
- * past the festival start; the dealership only sells cars, the tuning shops only upgrade.
+ * Garages on the island. The Home Garage (your cars: switch, paint, upgrade) sits just
+ * past the gate on the ring road; the dealership only sells cars, the tuning shops only upgrade.
  * Like the championship venues, each moves along its road to a quiet stretch with room
  * for the building beside it. `side` (1: left of the road's direction, -1: right) keeps
  * a garage on that side; without it, whichever side has room.
  */
 export const GARAGES = [
-  { id: 'hq', type: 'hq', name: 'Festival HQ' },
+  { id: 'hq', type: 'hq', name: 'Home Garage' },
   { id: 'dealer', type: 'dealer', name: 'Turbo Motors', road: 'st-ew0', at: [1345, 1296], side: -1 },   // south of Grand Avenue
   { id: 'tune-mesa', type: 'tuning', name: 'Red Mesa Tuning', road: 'ew', at: [2150, -230] },
   { id: 'tune-coast', type: 'tuning', name: 'Shoreline Tuning', road: 'coast', at: [-1450, 2280] },

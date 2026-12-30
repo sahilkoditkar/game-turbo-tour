@@ -1,8 +1,11 @@
 // Free Roam map: a shaded terrain layer (shared with the HUD radar), marker icons,
 // and the full-screen pan/zoom map screen with GPS waypoints and fast travel.
+import { esc } from './dom.js';
 import { fbm, smoothstep, mulberry32, coastDist, coastline, coastPointAt } from './world.js';
 import { WORLD_HALF, REGIONS, CITY, COAST } from './worlddef.js';
 import { PROP_MAP_COLORS } from './props.js';
+import { CREWS, YOU, BOSS_PRIZE, crewOf, cssColor, drawEmblem } from './takeover.js';
+import { getCar } from './data.js';
 
 /** The terrain layer covers the whole island, its headlands and a margin of sea. */
 export const MAP_EXTENT = WORLD_HALF + 600;
@@ -17,7 +20,7 @@ export const ROAD_STYLE = {
 const ROAD_ORDER = ['dirt', 'lane', 'street', 'road', 'highway'];
 export const ROUTE_COLOR = '#c45bff';
 
-export const MARKER_COLORS = { hub: '#ffd23f', event: '#ff5a1f', stage: '#2fcf78', trap: '#2f7bff', drift: '#b04cff', zone: '#00c2e8', board: '#3ddc84', custom: '#ffd23f', series: '#e8b923', garage: '#14b8a6', dealer: '#0ea5e9', tuning: '#f97316' };
+export const MARKER_COLORS = { event: '#ff5a1f', stage: '#2fcf78', trap: '#2f7bff', drift: '#b04cff', zone: '#00c2e8', board: '#3ddc84', custom: '#ffd23f', series: '#e8b923', garage: '#14b8a6', dealer: '#0ea5e9', tuning: '#f97316' };
 export const markerCategory = (m) => m.kind === 'event' ? (m.track.kind === 'stage' ? 'stage' : 'event') : m.kind === 'garage' ? (m.type === 'hq' || !m.type ? 'garage' : m.type) : m.kind;
 
 // ------------------------------------------------------------------ Terrain layer
@@ -122,6 +125,14 @@ export function terrainLayer(world, size = 1536) {
   ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(190,235,255,0.28)'; ctx.lineWidth = 7; ctx.stroke(coast);
   ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.6; ctx.stroke(coast);
+  // the rivers, over the surf where they reach the sea
+  ctx.save(); ctx.clip(coast);
+  for (const [grow, color] of [[7, 'rgba(24,52,48,0.35)'], [2.5, 'rgba(214,238,240,0.7)'], [0, `rgb(${T.shallow.map(Math.round).join()})`]]) for (const r of world.rivers.list) {
+    ctx.fillStyle = color; ctx.beginPath();
+    for (const s of r.samples) { ctx.moveTo(X(s.x) + s.hw * px + grow / 2, X(s.z)); ctx.arc(X(s.x), X(s.z), s.hw * px + grow / 2, 0, Math.PI * 2); }
+    ctx.fill();
+  }
+  ctx.restore();
   world._mapTerrain = cv;
   return cv;
 }
@@ -167,6 +178,7 @@ export function drawPropFootprints(ctx, props, view, scale) {
     if (p.x < view.x0 - 30 || p.x > view.x1 + 30 || p.z < view.z0 - 30 || p.z > view.z1 + 30) continue;
     ctx.fillStyle = PROP_MAP_COLORS[p.kind](p);
     ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 1 / scale;
+    if (p.kind === 'lighthouse') { drawLighthouse(ctx, p.x, p.z, Math.max(13, 15 / scale)); continue; }
     if (p.kind === 'silo' || p.kind === 'watertower') {
       ctx.beginPath(); ctx.arc(p.x, p.z, p.w / 2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
       continue;
@@ -177,6 +189,17 @@ export function drawPropFootprints(ctx, props, view, scale) {
     ctx.strokeRect(-p.w / 2, -p.d / 2, p.w, p.d);
     ctx.restore();
   }
+}
+
+/** A little lighthouse, `r` units tall either side of the point. */
+function drawLighthouse(ctx, x, y, r) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(r / 10, r / 10); ctx.lineJoin = 'round';
+  ctx.fillStyle = 'rgba(255,236,160,0.55)'; ctx.beginPath(); ctx.moveTo(0, -6.4); ctx.lineTo(15, -11); ctx.lineTo(15, -2); ctx.closePath(); ctx.moveTo(0, -6.4); ctx.lineTo(-15, -11); ctx.lineTo(-15, -2); ctx.closePath(); ctx.fill();
+  const tower = (a, b, color) => { const w = (t) => 2.2 + 1.9 * t; ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(-w(a), -4 + 13 * a); ctx.lineTo(w(a), -4 + 13 * a); ctx.lineTo(w(b), -4 + 13 * b); ctx.lineTo(-w(b), -4 + 13 * b); ctx.fill(); };
+  ctx.strokeStyle = 'rgba(12,16,24,0.9)'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(-2.2, -4); ctx.lineTo(-4.1, 9); ctx.lineTo(4.1, 9); ctx.lineTo(2.2, -4); ctx.lineTo(2.2, -8); ctx.lineTo(0, -11); ctx.lineTo(-2.2, -8); ctx.closePath(); ctx.stroke();
+  for (let i = 0; i < 5; i++) tower(i / 5, (i + 1) / 5, i % 2 ? '#d8352a' : '#fff');
+  ctx.fillStyle = '#ffe9a0'; ctx.fillRect(-2.2, -8, 4.4, 4); ctx.fillStyle = '#d8352a'; ctx.beginPath(); ctx.moveTo(-3, -8); ctx.lineTo(0, -11.5); ctx.lineTo(3, -8); ctx.fill();
+  ctx.restore();
 }
 
 /** Draw a route polyline (world coordinates; transform already set). */
@@ -195,7 +218,7 @@ export function strokeRoute(ctx, world, idxs, scale, widthPx = 6) {
  */
 export function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
   const cat = m.kind === 'board' ? 'board' : m.kind === 'custom' ? 'custom' : markerCategory(m);
-  const color = MARKER_COLORS[cat];
+  const color = m.crew ? cssColor(m.crew.color) : MARKER_COLORS[cat];
   ctx.save();
   ctx.translate(x, y);
   if (state.selected || state.hover) {
@@ -213,7 +236,7 @@ export function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
     ctx.restore();
     return;
   }
-  const R = cat === 'hub' || cat === 'series' || cat === 'garage' || cat === 'dealer' || cat === 'tuning' ? r * 1.25 : r;
+  const R = cat === 'series' || cat === 'boss' || cat === 'garage' || cat === 'dealer' || cat === 'tuning' ? r * 1.25 : r;
   ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 4; ctx.shadowOffsetY = 1;
   ctx.fillStyle = color;
   ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
@@ -222,11 +245,8 @@ export function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
   ctx.stroke();
   ctx.fillStyle = '#fff'; ctx.strokeStyle = '#fff';
   const g = R * 0.55;
-  if (cat === 'hub') {
-    ctx.beginPath();
-    for (let i = 0; i < 10; i++) { const rr = i % 2 ? g * 0.45 : g * 1.05, a = -Math.PI / 2 + i * Math.PI / 5; ctx.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
-    ctx.closePath(); ctx.fillStyle = '#5a3d00'; ctx.fill();
-  } else if (cat === 'series') {
+  if (cat === 'boss') drawEmblem(ctx, m.crew.id, 0, 0, R * 0.62, '#12151c');
+  else if (cat === 'series') {
     // trophy
     ctx.beginPath(); ctx.moveTo(-g * 0.75, -g * 0.85); ctx.lineTo(g * 0.75, -g * 0.85); ctx.lineTo(g * 0.55, -g * 0.05);
     ctx.quadraticCurveTo(0, g * 0.35, -g * 0.55, -g * 0.05); ctx.closePath(); ctx.fill();
@@ -293,6 +313,22 @@ export function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
   ctx.restore();
 }
 
+const stamps = new Map();
+/** drawMarkerIcon from a small cached picture: the radar draws the same few icons every frame, and their soft shadows are slow. */
+export function stampMarker(ctx, x, y, m, state, r, dpr) {
+  const cat = m.kind === 'board' ? 'board' : markerCategory(m);
+  const key = `${cat}|${r}|${dpr}|${state.done ? 1 : 0}${state.locked ? 1 : 0}`;
+  const size = Math.ceil(r * 4);
+  let c = stamps.get(key);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = c.height = Math.ceil(size * dpr);
+    const k = c.getContext('2d'); k.scale(dpr, dpr);
+    drawMarkerIcon(k, size / 2, size / 2, m, state, r);
+    stamps.set(key, c);
+  }
+  ctx.drawImage(c, x - size / 2, y - size / 2, size, size);
+}
+
 /** A map pin whose point sits at (x, y). */
 export function drawPin(ctx, x, y, r, color) {
   ctx.save();
@@ -325,6 +361,30 @@ export function drawPlayerArrow(ctx, x, y, angle, size = 10, pulse = 0) {
   ctx.restore();
 }
 
+/** Six colours over the land: each region in the colour of whoever holds it, with a line where two meet. */
+export function turfLayer(world, turf) {
+  const G = 420, key = CREWS.map((c) => +turf.owns(c.region)).join('');
+  if (world._turfKey === key) return world._turfLayer;
+  if (!world._turfIds) {
+    const ids = world._turfIds = new Int8Array(G * G), step = (MAP_EXTENT * 2) / G;
+    for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
+      const x = -MAP_EXTENT + (i + 0.5) * step, z = -MAP_EXTENT + (j + 0.5) * step;
+      ids[j * G + i] = coastDist(x, z) < 4 ? -1 : CREWS.findIndex((c) => c.region === world.regionAt(x, z).id);
+    }
+  }
+  const ids = world._turfIds, c = document.createElement('canvas'); c.width = c.height = G;
+  const ctx = c.getContext('2d'), img = ctx.createImageData(G, G);
+  for (let k = 0; k < G * G; k++) {
+    const id = ids[k];
+    if (id < 0) continue;
+    const hex = turf.colorOf(CREWS[id].region), edge = [1, -1, G, -G].some((d) => ids[k + d] >= 0 && ids[k + d] !== id);
+    img.data[k * 4] = hex >> 16; img.data[k * 4 + 1] = (hex >> 8) & 255; img.data[k * 4 + 2] = hex & 255; img.data[k * 4 + 3] = edge ? 200 : 62;
+  }
+  ctx.putImageData(img, 0, 0);
+  world._turfKey = key;
+  return (world._turfLayer = c);
+}
+
 /** Name label positions along each road: every ~1.4 km, plus one for short roads. */
 function roadLabelSpots(world) {
   if (world._labelSpots) return world._labelSpots;
@@ -347,7 +407,7 @@ function roadLabelSpots(world) {
 
 // ------------------------------------------------------------------ Map screen
 const FILTERS = [
-  { id: 'series', label: 'Championships' }, { id: 'garage', label: 'Festival HQ' }, { id: 'dealer', label: 'Dealership' }, { id: 'tuning', label: 'Tuning shops' },
+  { id: 'series', label: 'Championships' }, { id: 'garage', label: 'Home Garage' }, { id: 'dealer', label: 'Dealership' }, { id: 'tuning', label: 'Tuning shops' },
   { id: 'event', label: 'Circuits' }, { id: 'stage', label: 'Stages' }, { id: 'trap', label: 'Speed traps' },
   { id: 'drift', label: 'Drift zones' }, { id: 'zone', label: 'Speed zones' }, { id: 'board', label: 'Bonus boards' },
 ];
@@ -392,7 +452,7 @@ export class WorldMap {
         <div class="hzmap-top">
           <div class="hzmap-title"><b>MAP</b><span class="hzmap-where"></span></div>
           <div class="hzmap-stats"><span>LEVEL <b>${sum.level.level}</b></span><span>${sum.xp.toLocaleString()} XP</span><span class="money">${Math.round(sum.money).toLocaleString()} cr</span></div>
-          <button class="small" data-nearest title="Route to the nearest garage (G)">🔧 Nearest garage <kbd>G</kbd></button>
+          <button class="small" data-nearest title="Route to the nearest garage (G)">Nearest garage <kbd>G</kbd></button>
           <button class="small ghost" data-close>${this.fromPause ? '← Back' : 'Close'} <kbd>Esc</kbd></button>
         </div>
         <div class="hzmap-side">
@@ -400,6 +460,8 @@ export class WorldMap {
           <details class="hzmap-card hzmap-progress">
             <summary>Progress</summary>
             <div class="hz-stats">
+              <div><span>Regions taken</span><b>${stars(sum.regions, sum.regionsTotal)}</b></div>
+              <div><span>Street duels won</span><b>${sum.duels}</b></div>
               <div><span>Events raced</span><b>${stars(sum.events, sum.eventsTotal)}</b></div>
               <div><span>Speed traps</span><b>${stars(sum.trapStars, sum.trapTotal)} ★</b></div>
               <div><span>Drift zones</span><b>${stars(sum.driftStars, sum.driftTotal)} ★</b></div>
@@ -410,7 +472,7 @@ export class WorldMap {
             </div>
           </details>
         </div>
-        <div class="hzmap-legend">${FILTERS.map(f => `<button class="hzmap-chip${this.filters[f.id] ? ' on' : ''}" data-filter="${f.id}"><canvas width="44" height="44"></canvas>${f.label}</button>`).join('')}</div>
+        <div class="hzmap-legend">${FILTERS.map(f => `<button class="hzmap-chip${this.filters[f.id] ? ' on' : ''}" data-filter="${f.id}" aria-pressed="${this.filters[f.id]}" title="${f.label}"><canvas width="44" height="44"></canvas>${f.label}</button>`).join('')}</div>
         <div class="hzmap-zoom"><button data-zoom="1" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M10 4v12M4 10h12"/></svg></button><button data-zoom="-1" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 10h12"/></svg></button><button data-center title="Centre on your car (C)" aria-label="Centre on your car"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10" cy="10" r="6.5" stroke-width="2"/><circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/></svg></button></div>
         <div class="hzmap-scale"><i></i><span></span></div>
         <div class="hzmap-hints">Drag to pan · Scroll to zoom · Click a marker or road to select · Double-click sets a waypoint · Right-click clears it · <kbd>C</kbd> centre · <kbd>G</kbd> nearest garage · <kbd>M</kbd> close</div>
@@ -506,6 +568,7 @@ export class WorldMap {
       const id = b.dataset.filter;
       this.filters[id] = !this.filters[id];
       b.classList.toggle('on', this.filters[id]);
+      b.setAttribute('aria-pressed', String(this.filters[id]));
       this.app.audio.click();
       this._updateHover();
     }));
@@ -580,9 +643,9 @@ export class WorldMap {
   // ------------------------------------------------------------ Picking & selection
   _visibleMarkers() {
     const W = this.world, out = [];
-    for (const m of W.markers) {
+    for (const m of this.hz.markers()) {
       const cat = markerCategory(m);
-      if (cat !== 'hub' && this.filters[cat] === false) continue;
+      if (this.filters[cat] === false) continue;
       out.push(m);
     }
     if (this.filters.board) for (const b of W.boards) if (!this.hz.prog.boards.includes(b.id)) out.push(b);
@@ -638,7 +701,7 @@ export class WorldMap {
     this.app.fastTravel(m);
   }
 
-  _discovered(m) { return m.kind === 'hub' || this.hz.prog.discovered.includes(m.id); }
+  _discovered(m) { return m.kind === 'boss' || this.hz.prog.discovered.includes(m.id); }
   _canTravel(m) { return m.kind !== 'board' && m.kind !== 'custom' && this._discovered(m); }
 
   _updateHover() {
@@ -652,7 +715,7 @@ export class WorldMap {
     }
     if (this.hover && pt) {
       const m = this.hover;
-      this.tip.innerHTML = `<b>${m.kind === 'custom' ? 'Waypoint' : m.name}</b><span>${this._kindName(m)}</span>${m.kind !== 'board' && m.kind !== 'custom' ? `<em>${this._discovered(m) ? this.hz.markerBest(m) : 'Undiscovered: drive near it to unlock fast travel'}</em>` : ''}`;
+      this.tip.innerHTML = `<b>${m.kind === 'custom' ? 'Waypoint' : esc(m.name)}</b><span>${esc(this._kindName(m))}</span>${m.kind !== 'board' && m.kind !== 'custom' ? `<em>${this._discovered(m) ? this.hz.markerBest(m) : 'Undiscovered: drive near it to unlock fast travel'}</em>` : ''}`;
       this.tip.classList.remove('hidden');
       const tx = Math.min(this.w - 260, pt.x + 18), ty = Math.max(70, pt.y - 10);
       this.tip.style.transform = `translate(${tx}px, ${ty}px)`;
@@ -665,8 +728,8 @@ export class WorldMap {
 
   _kindName(m) {
     return {
-      hub: 'Festival hub', trap: 'Speed trap', drift: 'Drift zone', zone: 'Speed zone', board: 'Bonus board', custom: m.name,
-      series: 'Championship', garage: { hq: 'Garage · switch car, paint, upgrade', dealer: 'Dealership · buy cars', tuning: 'Tuning shop · upgrades' }[m.type] || 'Garage',
+      trap: 'Speed trap', drift: 'Drift zone', zone: 'Speed zone', board: 'Bonus board', custom: m.name,
+      series: 'Championship', boss: m.crew && `Boss of the ${m.crew.name}`, garage: { hq: 'Garage · switch car, paint, upgrade', dealer: 'Dealership · buy cars', tuning: 'Tuning shop · upgrades' }[m.type] || 'Garage',
       event: m.track ? (m.track.kind === 'stage' ? 'Point-to-point stage' : 'Circuit race') : 'Event',
     }[m.kind];
   }
@@ -686,10 +749,11 @@ export class WorldMap {
     const travel = this._canTravel(m);
     const title = m.kind === 'custom' ? 'Custom waypoint' : m.name;
     const sub = m.kind === 'custom' ? `${m.name} · ${region}` : `${this._kindName(m)} · ${region}`;
-    const extra = m.kind === 'event' ? `${m.track.desc}<br>${m.track.open ? 'Stage' : m.laps + ' laps'} · ${m.ai} rivals`
+    const extra = m.kind === 'boss' ? `“${esc(m.crew.dare)}”<br>Win: the region, their ${esc(getCar(m.crew.bossCar).name)} and ${BOSS_PRIZE.toLocaleString()} cr`
+      : m.kind === 'event' ? `${esc(m.track.desc)}<br>${m.track.open ? 'Stage' : m.laps + ' laps'} · ${m.ai} rivals`
       : m.kind === 'series' ? (() => { const st = hz.seriesStatus(m.series); return st.next ? `${st.text} · next: ${st.nextName}` : st.text; })() : '';
     box.innerHTML = `
-      <div class="hzmap-sel-head"><canvas width="56" height="56"></canvas><div><h4>${title}</h4><div class="meta">${sub}</div></div></div>
+      <div class="hzmap-sel-head"><canvas width="56" height="56"></canvas><div><h4>${esc(title)}</h4><div class="meta">${esc(sub)}</div></div></div>
       ${extra ? `<div class="meta hzmap-extra" style="margin-top:8px">${extra}</div>` : ''}
       <div class="hzmap-dist">${route ? `<b>${fmt(route.length)}</b> by road` : ''}<span>${fmt(d)} direct</span></div>
       ${m.kind !== 'custom' && m.kind !== 'board' ? `<div class="hzmap-best">${this._discovered(m) ? hz.markerBest(m) || '&nbsp;' : 'Undiscovered'}</div>` : ''}
@@ -759,6 +823,8 @@ export class WorldMap {
     ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (this.w / 2 - v.x * s), dpr * (this.h / 2 - v.z * s));
     ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(this.terrain, -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
+    // whose ground it is: a wash of each crew's colour, yours where you have won
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(turfLayer(W, this.hz.turf), -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
     const tl = this.toWorld(-40, -40), br = this.toWorld(this.w + 40, this.h + 40);
     const view = { x0: tl.x, z0: tl.z, x1: br.x, z1: br.z };
     // city squares, then the blocks
@@ -775,7 +841,7 @@ export class WorldMap {
       ctx.restore();
     }
     // farms, villages, cabins, gas stations… once zoomed in enough to make them out
-    if (s > 0.14) drawPropFootprints(ctx, W.props, view, s);
+    if (s > 0.14) drawPropFootprints(ctx, W.props, view, s); else drawPropFootprints(ctx, W.lighthouses, view, s);
     const stride = Math.max(1, Math.min(8, Math.round(1.5 / (s * W.spacing))));
     strokeRoads(ctx, W, s, { stride, view, widthBoost: s < 0.25 ? 1.6 : 1 });
     if (this.hz.routeIdx && this.hz.routeIdx.length > 1) strokeRoute(ctx, W, this.hz.routeIdx, s, Math.max(4, Math.min(9, 12 * s + 3)));
@@ -808,9 +874,19 @@ export class WorldMap {
         ctx.font = `800 ${fs}px Segoe UI, Arial`;
         const text = r.name.toUpperCase().split('').join(' ');
         const tw = ctx.measureText(text).width;
-        boxes.push({ x: p.x, y: p.y, w: tw + 20, h: fs + 10 });
         ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(10,14,22,0.7)'; ctx.strokeText(text, p.x, p.y);
         ctx.fillStyle = 'rgba(255,255,255,0.92)'; ctx.fillText(text, p.x, p.y);
+        // under it: who runs it and how much of it is yours
+        const turf = this.hz.turf, mine = turf.owns(r.id), crew = crewOf(r.id), who = mine ? YOU : crew, pct = turf.percent(r.id);
+        const line = mine ? 'YOURS' : `${crew.name} · ${pct}%`;
+        ctx.font = '800 12px Segoe UI, Arial';
+        const lw = ctx.measureText(line).width + 34, y = p.y + fs * 0.5 + 15, x0 = p.x - lw / 2;
+        ctx.fillStyle = 'rgba(12,15,22,0.86)'; ctx.beginPath(); ctx.roundRect(x0, y - 11, lw, 22, 11); ctx.fill();
+        ctx.fillStyle = cssColor(who.color); ctx.beginPath(); ctx.arc(x0 + 11, y, 9, 0, 7); ctx.fill();
+        drawEmblem(ctx, who.id, x0 + 11, y, 5.6, '#12151c');
+        if (!mine) { ctx.fillStyle = cssColor(who.color); ctx.fillRect(x0 + 25, y + 7, (lw - 34) * pct / 100, 2); }
+        ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.fillText(line, x0 + 25, y - 0.5); ctx.textAlign = 'center';
+        boxes.push({ x: p.x, y: p.y + 14, w: Math.max(tw, lw) + 20, h: fs + 42 });
       }
       ctx.restore();
     }
@@ -826,6 +902,19 @@ export class WorldMap {
         if (!free(p.x, p.y, tw + 8, 18)) continue;
         ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(14,40,70,0.75)'; ctx.strokeText(f.name, p.x, p.y);
         ctx.fillStyle = 'rgba(214,240,255,0.95)'; ctx.fillText(f.name, p.x, p.y);
+      }
+      ctx.restore();
+    }
+    // rivers and lakes along their course
+    if (s > 0.14) {
+      ctx.save(); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.font = `italic 600 ${s > 0.3 ? 14 : 12}px Segoe UI, Arial`;
+      for (const r of W.rivers.list) for (const at of [0.24, 0.62]) {
+        const q = r.samples[Math.round(r.samples.length * at)], p = this.toScreen(q.x, q.z), tw = ctx.measureText(r.name).width;
+        if (tw > r.length * s * 0.8 || !free(p.x, p.y, tw + 8, 18)) continue;
+        let a = Math.atan2(q.tz, q.tx); if (a > Math.PI / 2) a -= Math.PI; if (a < -Math.PI / 2) a += Math.PI;
+        ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(a);
+        ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(14,40,70,0.8)'; ctx.strokeText(r.name, 0, 0); ctx.fillStyle = 'rgba(214,240,255,0.95)'; ctx.fillText(r.name, 0, 0);
+        ctx.restore();
       }
       ctx.restore();
     }

@@ -155,6 +155,7 @@ export class DriftFx {
     // Colours: rubber smoke is light grey, dust takes the ground colour; both dim at night.
     const dim = this.night ? 0.35 : 1;
     this.smokeColor = new THREE.Color(0xd8d8dc).multiplyScalar(dim);
+    this.sprayColor = new THREE.Color(0xeaf4f6).multiplyScalar(dim);
     this.dustColor = new THREE.Color(th.groundAlt).lerp(new THREE.Color(0xffffff), 0.25).multiplyScalar(dim);
 
     // Per-wheel trail state, keyed by wheel object
@@ -169,6 +170,8 @@ export class DriftFx {
 
   /** @param {import('./car.js').Car[]} cars */
   update(cars, dt) {
+    // the renderer clears the ranges when it uploads; if it has not drawn for a while (paused), don't let them pile up
+    for (const a of [this.skidPos, this.skidAlpha]) if (a.updateRanges.length > 400) a.clearUpdateRanges();
     for (const car of cars) this._updateCar(car, dt);
     this._updatePuffs(dt);
   }
@@ -179,6 +182,11 @@ export class DriftFx {
     const fx = sinH, fz = cosH;          // forward
     const lx = cosH, lz = -sinH;         // car-local +x (left side)
     const track = this.track;
+    // splashing through the edge of a river
+    if (car.wade > 0.05 && car.speed > 2) {
+      car.splash = (car.splash || 0) + dt * 60 * car.wade;
+      for (; car.splash >= 1; car.splash -= 1) { const s = Math.random() < 0.5 ? 1 : -1, a = 1.7 - Math.random() * 1.4; this._spawnPuff(car, car.pos.x + fx * a + lx * s, car.pos.z + fz * a + lz * s, 1, false, this.sprayColor); }
+    }
     for (const w of car.wheels) {
       const front = car.frontWheels.includes(w.parent);
       // Fronts only mark when the whole car is really sideways (the handbrake leaves the fronts rolling).
@@ -227,11 +235,12 @@ export class DriftFx {
     this.segHead = (i + 1) % this.maxSegs;
     this.segCount = Math.min(this.maxSegs, (this.segCount || 0) + 1);
     this.skids.geometry.setDrawRange(0, this.segCount * 6);
-    this.skidPos.needsUpdate = true;
-    this.skidAlpha.needsUpdate = true;
+    // upload only the new quad, not the whole ring (100 KB for every segment laid)
+    this.skidPos.addUpdateRange(b * 3, 12); this.skidPos.needsUpdate = true;
+    this.skidAlpha.addUpdateRange(b, 4); this.skidAlpha.needsUpdate = true;
   }
 
-  _spawnPuff(car, x, z, k, rubber) {
+  _spawnPuff(car, x, z, k, rubber, color = null) {
     const i = this.puffHead;
     this.puffHead = (i + 1) % this.maxPuffs;
     const p = this.puffs[i];
@@ -246,7 +255,7 @@ export class DriftFx {
     p.s1 = (rubber ? 2.4 : 3.2) + Math.random() * 1.2;
     const y = this.track.heightAtPos(this.tmp.set(x, 0, z), car.trackIdx) + ROAD_LIFT + 0.25;
     this.puffPos.setXYZ(i, x + r() * 0.4, y, z + r() * 0.4);
-    const c = rubber ? this.smokeColor : this.dustColor;
+    const c = color || (rubber ? this.smokeColor : this.dustColor);
     this.puffColor.setXYZ(i, c.r, c.g, c.b);
     this.puffSize.setX(i, p.s0);
     this.puffAlpha.setX(i, p.a0);
@@ -256,6 +265,7 @@ export class DriftFx {
   _updatePuffs(dt) {
     const pos = this.puffPos.array, S = this.puffSize.array, A = this.puffAlpha.array;
     let any = false;
+    const damp = Math.exp(-2.2 * dt);
     for (let i = 0; i < this.maxPuffs; i++) {
       const p = this.puffs[i];
       if (p.life <= 0) continue;
@@ -263,7 +273,6 @@ export class DriftFx {
       p.age += dt;
       if (p.age >= p.life) { p.life = 0; A[i] = 0; continue; }
       const t = p.age / p.life;
-      const damp = Math.exp(-2.2 * dt);
       p.vx *= damp; p.vz *= damp; p.vy = p.vy * damp + 0.4 * dt;
       pos[i * 3] += p.vx * dt; pos[i * 3 + 1] += p.vy * dt; pos[i * 3 + 2] += p.vz * dt;
       S[i] = p.s0 + (p.s1 - p.s0) * Math.sqrt(t);

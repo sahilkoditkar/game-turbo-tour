@@ -1,75 +1,90 @@
 // Static game data: cars, upgrades, career series, AI drivers.
 
+/** The car every player begins with. The slower Retro 62 Roadster is on sale for its open top. */
+export const STARTER = 'raiden';
+
 export const CARS = [
   {
-    id: 'classic', name: 'Retro 62 Roadster', price: 0,
-    desc: 'Long-bonnet 1960s roadster modelled on the Jaguar E-Type: wire wheels, covered headlamps, open cockpit. Your first car: forgiving, sweet-handling and cheap to upgrade.',
+    id: 'classic', name: 'Retro 62 Roadster', price: 3500,
+    desc: 'An open 1960s two-seater: long bonnet, wire wheels, chrome and a wooden steering wheel. The slowest car here, and nobody who buys one minds: no roof, all sky.',
+    paint: 12,   // Racing Green: the colour it leaves the factory in
     stats: { maxSpeed: 58, accel: 16, grip: 6.8, turn: 1.04, brake: 36 },
     shape: 'classic',
   },
   {
     id: 'raiden', name: 'Raiden RZ', price: 4500,
-    desc: 'Twin-turbo 90s Japanese GT modelled on the Toyota Supra Mk4: soft curves, a tall hoop wing and big round tail lamps. A cheap first step up that loves upgrades.',
+    desc: 'A 90s twin-turbo coupe with soft shoulders, three round tail lamps a side and a tall hoop wing. Your first car: quick, forgiving, and it loves upgrades.',
+    paint: 0,   // Turbo Orange: the colour it leaves the factory in
     stats: { maxSpeed: 62, accel: 18, grip: 7.2, turn: 1.06, brake: 38 },
     shape: 'raiden',
   },
   {
     id: 'muscle', name: 'Thunder V8', price: 9000,
-    desc: 'A \'67 Mustang-style fastback with twin racing stripes. Monster straight-line speed, needs respect in the corners.',
+    desc: 'A 60s fastback: lamps set in a wide black grille, bonnet scoop, louvres and twin stripes. Monster straight-line speed, needs respect in the corners.',
+    paint: 9,   // Navy Blue: the colour it leaves the factory in
     stats: { maxSpeed: 68, accel: 21, grip: 6.4, turn: 0.96, brake: 36 },
     shape: 'muscle',
   },
   {
     id: 'hornet', name: 'Hornet SS', price: 16000,
-    desc: 'Modern V8 pony car modelled on the Chevrolet Camaro SS: angry black nose band, SS bonnet bulge, chopped roof, bold twin stripes.',
+    desc: 'A modern V8 coupe with a scowling black nose band, square tail lamps, four pipes and bold stripes.',
+    paint: 3,   // Sunburst Yellow: the colour it leaves the factory in
     stats: { maxSpeed: 71, accel: 22, grip: 7.0, turn: 1.0, brake: 40 },
     shape: 'pony',
   },
   {
     id: 'rally', name: 'Gravel King', price: 19000,
-    desc: 'Modelled on the Toyota GR Yaris Rally1 in gravel trim. All-wheel drive; barely slows down on grass and gravel.',
+    desc: 'A hot hatch in gravel trim: swollen arches, a pod of spotlights, roof scoop and mud flaps. All-wheel drive; barely slows down on grass and gravel.',
+    paint: 7,   // Pearl White: the colour it leaves the factory in
     stats: { maxSpeed: 66, accel: 22, grip: 8.0, turn: 1.08, brake: 40, offroad: 0.88 },
     shape: 'rally',
   },
   {
     id: 'groupb', name: 'Group B Legend', price: 22000,
-    desc: 'A 1985 Group B monster modelled on the Audi Sport quattro S1 E2: boxy flares, giant wing, all-wheel drive.',
+    desc: 'An 80s rally monster made of right angles: box arches, a shovel of a front spoiler and a wing you could sit on. All-wheel drive.',
+    paint: 13,   // Desert Sand: the colour it leaves the factory in
     stats: { maxSpeed: 69, accel: 24, grip: 7.8, turn: 1.1, brake: 40, offroad: 0.84 },
     shape: 'groupb',
   },
   {
     id: 'mamba', name: 'Mamba GTS', price: 24000,
-    desc: 'Front-engine V10 coupe modelled on the Dodge Viper GTS: endless bonnet, double-bubble roof, side pipes and twin stripes. Brutal, and a handful.',
+    desc: 'A front-engine V10: the bonnet never ends, the pipes run along the sills and the stripes go right over the top. Brutal, and a handful.',
+    paint: 1,   // Electric Blue: the colour it leaves the factory in
     stats: { maxSpeed: 75, accel: 25, grip: 7.6, turn: 1.0, brake: 42 },
     shape: 'mamba',
   },
   {
     id: 'super', name: 'Vortex S9', price: 26000,
-    desc: 'Mid-engine V10 wedge modelled on the Lamborghini Huracán EVO. Sharp, balanced, and very fast.',
+    desc: 'A mid-engine V10 wedge with Y-shaped lights, deep side intakes and a floating rear wing. Sharp, balanced, and very fast.',
+    paint: 14,   // Acid Lime: the colour it leaves the factory in
     stats: { maxSpeed: 76, accel: 24, grip: 8.4, turn: 1.08, brake: 44 },
     shape: 'super',
   },
   {
     id: 'kaze', name: 'Kaze R1', price: 30000,
-    desc: 'Mid-engine V6 coupe modelled on the original Honda NSX: pop-up lamps, glass canopy, full-width tail lights. Light, precise and easy to drive fast.',
+    desc: 'A light mid-engine coupe with a black glass canopy, blade wheels and one tail lamp from side to side. Precise and easy to drive fast.',
+    paint: 10,   // Racing Red: the colour it leaves the factory in
     stats: { maxSpeed: 74, accel: 22, grip: 8.4, turn: 1.12, brake: 44 },
     shape: 'kaze',
   },
   {
     id: 'fiamma', name: 'Fiamma V12', price: 40000,
-    desc: 'Mid-engine V12 targa modelled on the Ferrari F50: covered headlamps, twin bonnet vents, a full-width wing growing out of the rear wings.',
+    desc: 'A mid-engine V12 all in curves: lamps on top of the wings, gold wheels and a wing that grows out of the bodywork.',
+    paint: 15,   // Deep Violet: the colour it leaves the factory in
     stats: { maxSpeed: 79, accel: 25, grip: 8.5, turn: 1.08, brake: 45 },
     shape: 'v12',
   },
   {
     id: 'centro', name: 'Centro GT', price: 50000,
-    desc: 'Central-seat V12 hypercar modelled on the McLaren F1: roof snorkel, compact canopy, big side scoops and round lamps in a black tail. The fastest thing with number plates.',
+    desc: 'A teardrop hypercar with the driver in the middle, a snorkel on the roof and hoops of light at the back. The fastest thing with number plates.',
+    paint: 11,   // Silver: the colour it leaves the factory in
     stats: { maxSpeed: 85, accel: 26, grip: 9.0, turn: 1.12, brake: 47 },
     shape: 'centro',
   },
   {
     id: 'formula', name: 'Turbo F1', price: 60000,
-    desc: 'A 2022-rules ground-effect Formula 1 car with halo and 18-inch wheels. The fastest thing on four wheels.',
+    desc: 'A ground-effect single-seater with halo, covered wheels and four-element front wing. The fastest thing on four wheels.',
+    paint: 6,   // Cyan Rush: the colour it leaves the factory in
     stats: { maxSpeed: 90, accel: 27, grip: 9.8, turn: 1.18, brake: 52 },
     shape: 'formula',
   },
@@ -80,7 +95,7 @@ export const CARS = [
  * price refunded when it already owns that one (see career.loadProfile).
  */
 export const RETIRED_CARS = {
-  hatch: { to: 'classic', price: 0 },
+  hatch: { to: 'raiden', price: 0 },
   gt: { to: 'hornet', price: 14000 },
   proto: { to: 'fiamma', price: 32000 },
   hyper: { to: 'fiamma', price: 48000 },
@@ -115,13 +130,13 @@ export function effectiveStats(car, levels = {}) {
 /** Paint colours: the player colours for split screen and the garage's paint shop (same order as PAINT_NAMES). */
 export const PLAYER_COLORS = [
   0xff5a1f, 0x2f7bff, 0x3ddc84, 0xffd23f, 0xb04cff, 0xff4d9d, 0x00d4ff, 0xffffff,
-  0x111111, 0x1e3a8a, 0xb91c1c, 0x9ca3af,
+  0x111111, 0x1e3a8a, 0xb91c1c, 0x9ca3af, 0x1f5a3c, 0xefe6d2, 0x9be22d, 0x6d28d9,
 ];
-/** A respray at Festival HQ (a new car's colour at the dealer is free). */
+/** A respray at the Home Garage (a new car's colour at the dealer is free). */
 export const PAINT_COST = 250;
 export const PAINT_NAMES = [
-  'Festival Orange', 'Electric Blue', 'Mint Green', 'Sunburst Yellow', 'Ultraviolet', 'Hot Pink', 'Cyan Rush', 'Pearl White',
-  'Midnight Black', 'Navy Blue', 'Racing Red', 'Silver',
+  'Turbo Orange', 'Electric Blue', 'Mint Green', 'Sunburst Yellow', 'Ultraviolet', 'Hot Pink', 'Cyan Rush', 'Pearl White',
+  'Midnight Black', 'Navy Blue', 'Racing Red', 'Silver', 'Racing Green', 'Desert Sand', 'Acid Lime', 'Deep Violet',
 ];
 
 export const AI_COLORS = [
@@ -203,5 +218,5 @@ export const SERIES = [
   },
 ];
 
-export function getCar(id) { return CARS.find(c => c.id === id) || CARS[0]; }
+export function getCar(id) { return CARS.find(c => c.id === id) || CARS.find(c => c.id === STARTER); }
 export function getSeries(id) { return SERIES.find(s => s.id === id); }

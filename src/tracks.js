@@ -237,13 +237,16 @@ export const TRACKS = [
   },
 ];
 
+// Colours and light of each kind of place. sky / ground: light from above and thrown back from below;
+// fog: the haze, and the sky at the horizon; skyTop, skyGlow, clouds (0..1 cover), cloudShade: the painted sky;
+// sunElev: height of the sun in degrees; sun, ambient, env: strength of the sun, the ground's glow and the sky's light.
 export const THEMES = {
-  grass:   { sky: 0x7ec8ff, fog: 0xa9dcff, skyTop: 0x1e6fe0, skyGlow: 0xfff4d6, skyGlowAmt: 0.25, sunElev: 14, clouds: 0.45, backdrop: 'meadow', biome: 'meadow', ground: 0x4c8a3a, groundAlt: 0x3f7530, sun: 1.15, ambient: 0.55, night: false, water: null, buildings: false, road: 0x3a3a40, hills: 10 },
-  coastal: { sky: 0x8fd3ff, fog: 0xaee6ff, skyTop: 0x157fe6, skyGlow: 0xfff6dc, skyGlowAmt: 0.3, sunElev: 10, clouds: 0.4, backdrop: 'coast', biome: 'coast', ground: 0x6aa04c, groundAlt: 0x5b8f41, sun: 1.2, ambient: 0.6, night: false, water: 0x2277cc, buildings: false, road: 0x3c3c42, hills: 12 },
-  desert:  { sky: 0xffcf9a, fog: 0xffe0a8, skyTop: 0x3d93e0, skyGlow: 0xfff3cc, skyGlowAmt: 0.5, sunElev: 9, sunSize: 3.4, sunColor: 0xfff0b0, clouds: 0.15, backdrop: 'desert', biome: 'desert', ground: 0xd8b276, groundAlt: 0xc9a163, sun: 1.3, ambient: 0.5, night: false, water: null, buildings: false, road: 0x45403c, hills: 14 },
-  forest:  { sky: 0x86c5f5, fog: 0xb6e2ff, skyTop: 0x2a7fe0, skyGlow: 0xfffbe8, skyGlowAmt: 0.2, sunElev: 16, clouds: 0.5, backdrop: 'forest', biome: 'forest', ground: 0x3f7a33, groundAlt: 0x35682b, sun: 1.1, ambient: 0.55, night: false, water: null, buildings: false, road: 0x3a3a40, hills: 16 },
-  alpine:  { sky: 0xd9ecff, fog: 0xc4e4ff, skyTop: 0x1f63d0, skyGlow: 0xffffff, skyGlowAmt: 0.2, sunElev: 20, clouds: 0.35, backdrop: 'alpine', biome: 'alpine', ground: 0xeef3f8, groundAlt: 0xdde7f0, sun: 1.0, ambient: 0.7, night: false, water: null, buildings: false, road: 0x33363c, hills: 24 },
-  city:    { sky: 0x2a1f6e, fog: 0x3b1f6e, skyTop: 0x0a0a30, skyGlow: 0xff4fa8, skyGlowAmt: 0.85, moon: true, sunElev: 26, sunSize: 1.7, sunColor: 0xd6deff, backdrop: 'city', biome: null, ground: 0x1c1d2a, groundAlt: 0x17181f, sun: 0.45, ambient: 0.42, night: true, water: null, buildings: true, road: 0x3a3c52, hills: 2 },
+  grass:   { sky: 0x9cc3e6, fog: 0xb4cfe2, skyTop: 0x1d5fb4, skyGlow: 0xffe6bd, skyGlowAmt: 0.42, sunElev: 31, clouds: 0.62, cloudShade: 0x8d9db4, sunLight: 0xffe3bd, backdrop: 'meadow', biome: 'meadow', ground: 0x6a913e, groundAlt: 0x588034, sun: 1.12, ambient: 0.34, env: 0.62, night: false, water: null, buildings: false, road: 0x5a5a5d, hills: 10 },
+  coastal: { sky: 0x9fd0ee, fog: 0xb9dcea, skyTop: 0x1767c0, skyGlow: 0xffeccb, skyGlowAmt: 0.4, sunElev: 27, clouds: 0.5, cloudShade: 0x93a6bb, sunLight: 0xffe2b6, backdrop: 'coast', biome: 'coast', ground: 0x7c9d4a, groundAlt: 0x6c8c40, sun: 1.2, ambient: 0.34, env: 0.64, night: false, water: 0x0d4a63, buildings: false, road: 0x5e5d5e, hills: 12 },
+  desert:  { sky: 0xd9c4a4, fog: 0xe6cfa8, skyTop: 0x2b6fb0, skyGlow: 0xffdca0, skyGlowAmt: 0.6, sunElev: 23, sunSize: 1.4, sunColor: 0xffe2a8, clouds: 0.3, cloudShade: 0xb89f8a, sunLight: 0xffd39c, backdrop: 'desert', biome: 'desert', ground: 0xc79a62, groundAlt: 0xb98a54, sun: 1.25, ambient: 0.3, env: 0.56, night: false, water: null, buildings: false, road: 0x655c54, hills: 14 },
+  forest:  { sky: 0x9fbfd8, fog: 0xb3c8d4, skyTop: 0x2a66ab, skyGlow: 0xffe9c4, skyGlowAmt: 0.4, sunElev: 33, clouds: 0.72, cloudShade: 0x8794a6, sunLight: 0xffe0b4, backdrop: 'forest', biome: 'forest', ground: 0x577c39, groundAlt: 0x4a6e31, sun: 1.12, ambient: 0.32, env: 0.6, night: false, water: null, buildings: false, road: 0x565658, hills: 16 },
+  alpine:  { sky: 0xbcd6ee, fog: 0xc6dbec, skyTop: 0x1a55a6, skyGlow: 0xfff0d6, skyGlowAmt: 0.35, sunElev: 27, clouds: 0.45, cloudShade: 0x93a7c0, sunLight: 0xffe6c6, backdrop: 'alpine', biome: 'alpine', ground: 0xdfe6ee, groundAlt: 0xd2dde8, sun: 0.98, ambient: 0.24, env: 0.5, night: false, water: null, buildings: false, road: 0x54575c, hills: 24 },
+  city:    { sky: 0x2a1f6e, fog: 0x2a1a4e, skyTop: 0x070820, skyGlow: 0xe04a9c, skyGlowAmt: 0.7, moon: true, sunElev: 26, sunSize: 0.9, sunColor: 0xd6deff, clouds: 0.3, cloudColor: 0x7a3f86, cloudShade: 0x1b1238, backdrop: 'city', biome: null, ground: 0x3a3a44, groundAlt: 0x31313a, sun: 0.3, ambient: 0.5, env: 1.1, night: true, water: null, buildings: true, road: 0x45454c, hills: 2 },
 };
 
 export function getTrack(id) { return TRACKS.find(t => t.id === id) || TRACKS[0]; }
