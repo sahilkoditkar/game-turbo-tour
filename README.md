@@ -3,7 +3,7 @@
 **[▶ Play Turbo Tour](https://sahilkoditkar.github.io/game-turbo-tour/)** — free, no download, no sign-up.
 
 Turbo Tour is a free browser racing game: a 3D car game that runs instantly in any modern browser
-with WebGL. Drive an open-world island in free roam, race 16 circuits and four point-to-point
+with WebGL. Drive an open-world island in free roam, race 18 circuits and five point-to-point
 stages, drift with the handbrake, and play 2-player split screen on the same keyboard. It works on
 desktop and on phones and tablets with touch controls. Built with [Three.js](https://threejs.org/)
 and plain ES modules: no build step, no bundler, no server-side code. The repository *is* the
@@ -13,7 +13,7 @@ website, so it is hosted directly on GitHub Pages (or any static host).
 
 - Open-world free roam: a 6 km island with a city, villages, highways, gravel trails, three rivers and five lighthouses
 - **The Takeover**: six street crews hold the island. Race them, take their ground, beat their bosses and drive off in their cars
-- 16 circuits (including Silverstone-, Monza- and Spa-inspired layouts) and 4 point-to-point stages
+- 18 circuits (including Silverstone-, Monza- and Spa-inspired layouts) and 5 point-to-point stages
 - 12 cars, from a 1960s roadster, a 90s Japanese GT and V8 muscle to supercars, a hypercar and an F1 car, with upgrades and paint
 - Split-screen 2-player racing on one keyboard or two gamepads
 - Drifting, crash physics, dynamic AI, championships and a time trial ghost car
@@ -71,13 +71,13 @@ website, so it is hosted directly on GitHub Pages (or any static host).
   garage fast-travels to the Home Garage. New players get a short guided first drive.
   Quick Race, Split Screen and Time Trial are the **Arcade: all cars unlocked, no rewards**.
 
-- Sixteen circuits with elevation: eight original themed tracks (club circuit, coast, harbour,
-  desert, canyon, alpine, forest, neon night city) and eight layouts inspired by real-world
-  circuits: Silverstone, Monza, Spa-Francorchamps, Interlagos, Red Bull Ring, Bahrain, Circuit
+- Eighteen circuits with elevation: ten original themed tracks (club circuit, coast, harbour,
+  desert, canyon, alpine, forest, and three in the city: two by night and one round the blocks in the
+  evening sun) and eight layouts inspired by real-world circuits: Silverstone, Monza, Spa-Francorchamps, Interlagos, Red Bull Ring, Bahrain, Circuit
   of the Americas and Zandvoort. Real circuits carry hand-authored height profiles (Eau Rouge
   climbs, the Red Bull Ring hillside, the Senna S plunge); originals get rolling terrain.
-- Four point-to-point stages (6–10 km): a 390 m mountain hillclimb, a coastal highway run, a
-  desert dune crossing and a narrow forest rally stage. Single run from start to finish, with
+- Five point-to-point stages (6–10 km): a 390 m mountain hillclimb, a coastal highway run, a
+  desert dune crossing, a narrow forest rally stage and a run across Turbo City at night. Single run from start to finish, with
   elevation, varying width, a finish gantry and barriers at both ends.
 - Twelve cars, each modelled on a real car's dimensions and signature details: a Jaguar
   E-Type-style roadster, a Supra Mk4-style 90s GT (the starter), a '67 Mustang-style fastback, a
@@ -104,7 +104,8 @@ website, so it is hosted directly on GitHub Pages (or any static host).
 - **Split-screen multiplayer**: two players on one keyboard (WASD vs arrow keys) or two gamepads.
   The screen splits left/right on wide displays and top/bottom on tall ones. Computers and tablets
   only: phones don't offer it, since each half would be too small to drive by.
-- Championships have points standings and prize money; Turbo Motors sells eleven cars (you start in the
+- Championships have points standings and prize money, and the crew bosses race in them, in their own
+  cars and colours (the Rookie Cup has two of them, Legends Endurance all six); Turbo Motors sells eleven cars (you start in the
   Raiden RZ; the Retro 62 Roadster is the cheapest buy, at 3,500 cr), with four upgrade lines and sixteen
   paints, kept per car (a respray in the Home Garage costs 250 cr). Progress is saved in the browser (`localStorage`).
 - Quick Race and Time Trial modes with adjustable laps, opponent count and AI difficulty
@@ -275,7 +276,7 @@ Search engines and social sites only know about the game once it is linked and s
 1. **Rename the repository** on GitHub to `game-turbo-tour` (*Settings → General → Repository name*)
    before sharing links or submitting anything, so the live URL is https://sahilkoditkar.github.io/game-turbo-tour/.
 2. **Repository "About" box** (gear icon on the repo home page): description
-   "Free 3D car racing game in your browser: open world, 16 circuits, split screen, drifting. No download.",
+   "Free 3D car racing game in your browser: open world, 18 circuits, split screen, drifting. No download.",
    website `https://sahilkoditkar.github.io/game-turbo-tour/`, and topics: `racing-game`, `browser-game`, `html5-game`, `webgl`, `threejs`,
    `javascript`, `open-world`, `split-screen`, `drift`, `car-game`, `free-game`, `github-pages`.
 3. **Social preview**: *Settings → General → Social preview* → upload `assets/og-image.png` so links to

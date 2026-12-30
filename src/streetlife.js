@@ -9,8 +9,9 @@ import { substeps } from './step.js';
 import { fmtDist } from './format.js';
 import { Rival, pathAlong } from './rival.js';
 import { snapChaseCamera } from './scenekit.js';
+import { crewBadge } from './flags.js';
 import { mulberry32 } from './world.js';
-import { CREWS, GROUND, STREET_PRIZE, STREET_XP, BOSS_PRIZE, BOSS_XP, CAUGHT_COST, crewOf, cssColor, drawEmblem } from './takeover.js';
+import { CREWS, GROUND, STREET_PRIZE, STREET_XP, BOSS_PRIZE, BOSS_XP, CAUGHT_COST, crewOf } from './takeover.js';
 
 const GAP = { often: [32, 60], sometimes: [100, 170] };   // seconds of driving between two events
 const FIRST = 14;                     // ... and before the first one
@@ -63,15 +64,7 @@ export class StreetLife {
   }
 
   _emblem(crew) {
-    if (!this.emblems[crew.id]) {
-      const c = document.createElement('canvas'); c.width = c.height = 128;
-      const x = c.getContext('2d');
-      x.fillStyle = cssColor(crew.color); x.beginPath(); x.arc(64, 54, 50, 0, 7); x.fill();
-      x.beginPath(); x.moveTo(46, 96); x.lineTo(82, 96); x.lineTo(64, 126); x.fill();
-      drawEmblem(x, crew.id, 64, 54, 30, '#12151c');
-      const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-      this.emblems[crew.id] = new THREE.SpriteMaterial({ map: t, depthWrite: false, fog: false, toneMapped: false });
-    }
+    this.emblems[crew.id] ??= crewBadge(crew);
     return this.emblems[crew.id];
   }
 

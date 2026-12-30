@@ -2,11 +2,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import './dom-stub.mjs';
-import { Turf, CREWS, REGION_IDS, defaultTurf, crewOf } from '../src/takeover.js';
-import { CARS, STARTER } from '../src/data.js';
+import { Turf, CREWS, REGION_IDS, defaultTurf, crewOf, seriesGrid } from '../src/takeover.js';
+import { CARS, STARTER, SERIES, AI_DRIVERS, getCar } from '../src/data.js';
 import { REGIONS } from '../src/worlddef.js';
 import { sanitizeProfile, defaultProfile } from '../src/save.js';
-import { winCar, crewField, quickField } from '../src/career.js';
+import { winCar, crewField, quickField, seriesField } from '../src/career.js';
 
 const emptyWorld = { regionAt: () => REGIONS.find((r) => r.id === 'grass'), samples: [], markers: [], events: [], traps: [], drifts: [], zones: [], boards: [], championships: [] };
 
@@ -65,4 +65,31 @@ test("a boss's car joins the garage once; the second time it is worth cash", () 
 test('a race on crew ground has crew drivers in it', () => {
   const crew = crewOf('desert'), field = crewField(quickField(6, 0.85, 'raiden'), crew);
   assert.ok(field.filter((d) => crew.crew.includes(d.name)).length >= 2);
+});
+
+test('championships: the crew bosses are on the grid, in their own cars, and it is no harder for it', () => {
+  const met = new Set();
+  for (const s of SERIES) {
+    const grid = seriesGrid(s), field = seriesField(s), bosses = grid.filter((d) => d.crew);
+    assert.equal(grid.length, s.aiCount);
+    assert.equal(new Set(grid.map((d) => d.name)).size, s.aiCount, `${s.name}: two drivers with one name`);
+    assert.deepEqual(bosses.map((d) => d.crew.id).sort(), [...s.bosses].sort());
+    assert.deepEqual(grid.map((d) => d.skill), AI_DRIVERS.slice(0, s.aiCount).map((d) => d.skill), `${s.name}: the skill in every seat stays`);
+    for (const d of bosses) {
+      met.add(d.crew.id);
+      const car = field.find((f) => f.name === d.crew.boss);
+      assert.equal(car.color, d.crew.color); assert.equal(car.shape, getCar(d.crew.bossCar).shape);
+      assert.ok(grid.every((o) => o.crew || o.skill <= d.skill), `${d.name} has one of the best seats`);
+    }
+  }
+  assert.equal(met.size, CREWS.length, 'every boss races somewhere');
+});
+
+test('a championship under way when the bosses joined keeps its points', () => {
+  const pro = SERIES.find((s) => s.id === 'pro'), grid = seriesGrid(pro), seat = grid.find((d) => d.crew), other = grid.find((d) => !d.crew);
+  const load = (points, name = 'You') => sanitizeProfile({ name, series: { pro: { event: 2, points } } }).series.pro.points;
+  assert.deepEqual(load({ '@player': 30, [seat.was]: 40, [other.name]: 12 }), { '@player': 30, [seat.name]: 40, [other.name]: 12 });
+  // loading it again changes nothing, whatever the player is called
+  assert.deepEqual(load({ '@player': 30, [seat.name]: 40 }, seat.name), { '@player': 30, [seat.name]: 40 });
+  assert.deepEqual(load({ [other.name]: 30, [seat.was]: 18 }, other.name), { '@player': 30, [seat.name]: 18 }, 'an old save: the player under their own name');
 });

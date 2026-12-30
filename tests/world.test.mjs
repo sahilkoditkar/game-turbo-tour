@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import './dom-stub.mjs';
 import { World, coastDist } from '../src/world.js';
 import { SEA_LEVEL } from '../src/worlddef.js';
+import { GROUND, REGION_IDS } from '../src/takeover.js';
+import { TRACKS } from '../src/tracks.js';
+import { Track } from '../src/track.js';
 
 const W = new World();
 
@@ -70,4 +73,24 @@ test('Shoreline Highway runs all the way round the island, by the sea', () => {
   }
   assert.equal(seen.size, 36, 'it does not go all the way round');
   assert.ok(S.at(-1).p.distanceTo(S[0].p) < 4, 'its ends do not meet');
+});
+
+test('every race stands where it should, and no region leans on street duels for most of its ground', () => {
+  const ground = Object.fromEntries(REGION_IDS.map((r) => [r, 0]));
+  for (const m of [...W.markers, ...W.boards]) ground[W.regionAt(m.x, m.z).id] += { event: GROUND.win, trap: 3 * GROUND.star, drift: 3 * GROUND.star, zone: 3 * GROUND.star, board: GROUND.board }[m.kind] || 0;
+  for (const r of REGION_IDS) assert.ok(ground[r] >= 90, `${r}: only ${ground[r]}% to win without a duel`);
+  for (const e of W.events) assert.equal(e.track.id, e.id, `${e.id} has no track of its own`);
+  assert.equal(W.events.length, TRACKS.length, 'a track nobody can race on the island');
+  assert.deepEqual(W.events.filter((e) => W.regionAt(e.x, e.z).id === 'city').map((e) => e.id).sort(), ['downtown', 'midnight', 'neon', 'skyline']);
+});
+
+test('the city tracks: no pinched corners, and no two parts of a track in each other\'s way', () => {
+  for (const id of ['downtown', 'skyline', 'midnight']) {
+    const t = new Track(TRACKS.find((d) => d.id === id), 'low'), S = t.samples, n = S.length;
+    for (const s of S) assert.ok(Math.abs(s.curv) < 1 / 25, `${id}: a bend of ${(1 / Math.abs(s.curv)).toFixed(0)} m`);
+    for (let i = 0; i < n; i += 5) for (let j = i + 60; j < n; j += 5) {
+      if (!t.open && n - j + i < 60) continue;
+      assert.ok(Math.hypot(S[i].p.x - S[j].p.x, S[i].p.z - S[j].p.z) > S[i].wall + S[j].wall + 40, `${id}: too close to itself at ${Math.round(S[i].p.x)}, ${Math.round(S[i].p.z)}`);
+    }
+  }
 });

@@ -5,6 +5,8 @@
 //
 // Rules and data only: nothing here draws or touches the page except drawEmblem.
 
+import { AI_DRIVERS } from './data.js';
+
 /** Your own colour on flags and on the map. */
 export const YOU = { id: 'you', name: 'You', color: 0xff6a1a };
 
@@ -34,6 +36,19 @@ export const CREWS = [
 ];
 export const REGION_IDS = CREWS.map((c) => c.region);
 export const crewOf = (region) => CREWS.find((c) => c.region === region) || CREWS[0];
+
+/**
+ * Who races you in a championship, in grid order: [{ name, skill, crew, was }]. The crew bosses
+ * take the strongest seats (`crew` set, `was` = the driver they replace), the quickest boss the
+ * best one, so a championship is as hard with them as without.
+ */
+export function seriesGrid(series) {
+  const seats = AI_DRIVERS.slice(0, series.aiCount).map((d) => ({ ...d, was: d.name, crew: null }));
+  const best = [...seats].sort((a, b) => b.skill - a.skill);
+  CREWS.filter((c) => series.bosses.includes(c.id)).sort((a, b) => b.pace - a.pace).forEach((crew, i) => Object.assign(best[i], { name: crew.boss, crew }));
+  return seats;
+}
+
 export const cssColor = (hex) => '#' + hex.toString(16).padStart(6, '0');
 
 /** Ground (percent of a region) for each thing done there. */

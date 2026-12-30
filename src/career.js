@@ -1,5 +1,6 @@
 import { CARS, SERIES, UPGRADES, AI_DRIVERS, AI_COLORS, POINTS, PAINT_COST, upgradeCost, effectiveStats, getCar, getSeries } from './data.js';
 import { levelForXp } from './worlddef.js';
+import { seriesGrid } from './takeover.js';
 import { defaultProfile, defaultHorizon, sanitizeProfile, PLAYER_KEY } from './save.js';
 
 export { defaultProfile, defaultHorizon };
@@ -130,10 +131,11 @@ export function seriesField(series) {
   const tierCar = ['raiden', 'hornet', 'fiamma', 'formula'][series.tier - 1] || 'formula';
   const lvl = Math.min(5, series.tier - 1);
   const baseStats = effectiveStats(getCar(tierCar), { engine: lvl, tires: lvl, brakes: lvl, aero: lvl });
-  return AI_DRIVERS.slice(0, series.aiCount).map((d, i) => {
+  return seriesGrid(series).map((d, i) => {
     const skill = series.aiSkill * d.skill;
     const stats = { ...baseStats, maxSpeed: baseStats.maxSpeed * (0.86 + 0.14 * skill), accel: baseStats.accel * (0.88 + 0.12 * skill), grip: baseStats.grip * (0.9 + 0.1 * skill) };
-    return { name: d.name, skill, color: AI_COLORS[i % AI_COLORS.length], stats, shape: getCar(tierCar).shape };
+    // a boss comes in their own car and colour, tuned to the class like everyone else's
+    return { name: d.name, skill, stats, color: d.crew ? d.crew.color : AI_COLORS[i % AI_COLORS.length], shape: getCar(d.crew ? d.crew.bossCar : tierCar).shape, crew: d.crew };
   });
 }
 

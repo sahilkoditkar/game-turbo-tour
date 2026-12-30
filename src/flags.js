@@ -65,6 +65,17 @@ export class TurfFlags {
   dispose() { for (const t of this.textures.values()) t.dispose(); }
 }
 
+/** A crew's badge to float over one of its cars. */
+export function crewBadge(crew) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = cssColor(crew.color); x.beginPath(); x.arc(64, 54, 50, 0, 7); x.fill();
+  x.beginPath(); x.moveTo(46, 96); x.lineTo(82, 96); x.lineTo(64, 126); x.fill();
+  drawEmblem(x, crew.id, 64, 54, 30, '#12151c');
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  return new THREE.SpriteMaterial({ map: t, depthWrite: false, fog: false, toneMapped: false });
+}
+
 /** A banner: colour, emblem on top and the name down its length. */
 function banner(who, name) {
   const c = document.createElement('canvas'); c.width = 144; c.height = 416;
