@@ -475,6 +475,7 @@ export function sharedMaterials() {
     caliperBlue: S(0x1f4fd1, { roughness: 0.35, metalness: 0.3 }),
     pirelliRed: S(0xe0161b, { roughness: 0.6 }),
     white: S(0xf4f4f2, { roughness: 0.45 }),
+    clear: new THREE.MeshStandardMaterial({ color: 0xa9bcc4, roughness: 0.06, metalness: 0, transparent: true, opacity: 0.2, side: THREE.DoubleSide, depthWrite: false }),   // an open car's windscreen
     glass: P(0x070a0d, { roughness: 0.03, metalness: 0, clearcoatRoughness: 0.0 }),
     lens: P(0x23282f, { roughness: 0.12, metalness: 0.75, clearcoatRoughness: 0.0 }),
     lamp: E(0xffffff, 0xeef4ff, 1.6),

@@ -726,7 +726,7 @@ MODELS.classic = (k) => {
   const sw = new THREE.TorusGeometry(0.17, 0.014, 6, 24);
   const swm = k.mesh(sw, M.wood); swm.position.set(0.3, 0.98, 0.12); swm.rotation.x = -0.45;
   k.box(0.02, 0.02, 0.2, 0.3, 0.92, 0.2, M.chrome, -0.45);
-  const scr = k.mesh(new THREE.PlaneGeometry(1.26, 0.3), M.glass);
+  const scr = k.mesh(new THREE.PlaneGeometry(1.26, 0.3), M.clear);
   scr.position.set(0, 0.97, 0.42); scr.rotation.x = -0.55;
   k.tube([[-0.64, 0.82, 0.5], [-0.62, 1.1, 0.33], [0, 1.12, 0.32], [0.62, 1.1, 0.33], [0.64, 0.82, 0.5]], 0.012, M.chrome, 30);
   // bonnet louvres and power bulge edge
