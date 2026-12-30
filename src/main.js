@@ -129,9 +129,9 @@ class App {
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 400));
     idle(async () => {
       for (const load of Object.values(modules)) load().catch(() => { /* fetched again when it is needed */ });
-      // the textures every place shares, one per quiet moment
+      // the textures every place shares and the cars on the island, one per quiet moment
       const quiet = () => new Promise((r) => idle(r));
-      import('./textures.js').then((t) => t.warmTextures(quiet, this.level())).catch(() => { /* made when they are needed */ });
+      import('./textures.js').then((t) => t.warmTextures(quiet, this.level())).then(() => modules.horizon()).then((H) => H.warmCars(this.level(), quiet)).catch(() => { /* made when they are needed */ });
     });
   }
 

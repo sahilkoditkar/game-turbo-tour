@@ -10,7 +10,7 @@ import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, r
 import { buildSky, buildBackdrop } from './sky.js';
 import { addGroundAttributes, groundMaterial, roadMaterial, blockMaterial, addDetail } from './ground.js';
 import { facadeMaterial, facadeUV } from './facade.js';
-import { drawViews, compile } from './post.js';
+import { drawViews, compile, drawn } from './post.js';
 import { warmTextures } from './textures.js';
 import { seaMesh, riverMesh } from './water.js';
 import { Lighthouses } from './lighthouse.js';
@@ -124,6 +124,9 @@ export class Horizon {
     this.resize();
   }
 
+  /** Build the models of every car that drives on the island (the menu does this ahead of time). */
+  static warmCars(quality, tick) { return warmModels([...TRAFFIC_SHAPES, ...CREWS.flatMap((c) => c.cars)], quality, tick); }
+
   /** The slow part of opening the world, in steps: the land around the player, the map, the shaders. */
   async _load(tick) {
     await this._buildAll(tick, 0.5, 0.8);
@@ -133,11 +136,12 @@ export class Horizon {
     await tick('Drawing the map', 0.82);
     terrainLayer(this.world);        // the radar's and the map's background: made here, not on the first frame
     // the cars you will meet: made here, or each one's first appearance would stop the game for a moment
-    await warmModels([...TRAFFIC_SHAPES, ...CREWS.flatMap((c) => c.cars)], this.quality, (k) => tick('Rolling out the crews', 0.84 + k * 0.06));
+    await Horizon.warmCars(this.quality, (k) => tick('Rolling out the crews', 0.84 + k * 0.06));
     this.traffic.fill();
     await tick('Warming up the graphics', 0.9);
-    await compile(this.renderer, this.scene, this.camera, () => tick('Warming up the graphics', 0.93));
+    await compile(this.renderer, this.scene, this.camera, (k) => tick('Warming up the graphics', 0.9 + k * 0.09));
     this.render();                   // the first frame uploads every buffer and texture: behind the loading screen
+    await drawn(this.renderer);
     await tick('Ready', 1);
     this._setupAudio();
     this.input.setTouchVisible(true, 'roam');
@@ -391,7 +395,7 @@ export class Horizon {
       const s = W.samples[e.idx];
       g.add(makeSign(e.name, e.track.kind === 'stage' ? '#3ddc84' : '#ff5a1f', e.x, e.y, e.z, s.heading + Math.PI / 2 * e.side));
       g.add(makeBeam(e.track.kind === 'stage' ? 0x3ddc84 : 0xff8a3d, e.x, e.y, e.z, 70));
-      const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(6, s.hw + 1) - 1.4, Math.max(6, s.hw + 1), 48), new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(6, s.hw + 1) - 1.4, Math.max(6, s.hw + 1), 48), new THREE.MeshBasicMaterial({ color: 0xffb347, transparent: true, opacity: 0.7, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2; ring.position.set(s.p.x, s.p.y + W.roadOf(e.idx).yOff + 0.06, s.p.z);
       g.add(ring); this.eventRings.push(ring);
     }
@@ -402,7 +406,7 @@ export class Horizon {
       gt.position.set(s.p.x, s.p.y, s.p.z); gt.rotation.y = s.heading; g.add(gt);
       g.add(makeSign(c.name, '#ffd23f', c.x, c.y, c.z, s.heading + Math.PI / 2));
       g.add(makeBeam(0xffd23f, c.x, c.y, c.z, 110));
-      const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(6, s.hw + 1) - 1.4, Math.max(6, s.hw + 1), 48), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(Math.max(6, s.hw + 1) - 1.4, Math.max(6, s.hw + 1), 48), new THREE.MeshBasicMaterial({ color: 0xffd23f, transparent: true, opacity: 0.7, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2; ring.position.set(s.p.x, s.p.y + W.roadOf(c.idx).yOff + 0.06, s.p.z);
       g.add(ring); this.eventRings.push(ring);
     }
@@ -410,7 +414,7 @@ export class Horizon {
     const GARAGE_COLOR = { hq: 0x22d3b5, dealer: 0x38bdf8, tuning: 0xf97316 };
     for (const gr of W.garages) {
       const col = GARAGE_COLOR[gr.type];
-      const ring = new THREE.Mesh(new THREE.RingGeometry(5.4, 7, 48), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.RingGeometry(5.4, 7, 48), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false }));
       ring.rotation.x = -Math.PI / 2; ring.position.set(gr.x, gr.y + 0.1, gr.z);
       g.add(ring); this.eventRings.push(ring);
       g.add(makeBeam(col, gr.x, gr.y, gr.z, 90));
@@ -1366,7 +1370,7 @@ function makeSign(text, color, x, y, z, heading) {
 
 /** Tall translucent light beam marking a point of interest from afar. */
 function makeBeam(color, x, y, z, h) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.6, h, 10, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false }));
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.6, h, 10, 1, true), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: false }));
   m.userData.beam = true;   // always drawn: see Horizon._cullProps
   m.position.set(x, y + h / 2, z);
   return m;

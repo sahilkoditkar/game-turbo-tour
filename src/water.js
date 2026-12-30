@@ -68,7 +68,7 @@ export function seaMesh(coast, y, colors) {
   const pts = coast.map(([x, z]) => { const r = Math.hypot(x, z) || 1; return [x, z, x / r, z / r]; });
   const mat = waterMaterial(colors);
   const m = new THREE.Mesh(shoreGeometry(pts, OFFSETS, true), mat);
-  mat.side = THREE.DoubleSide;
+  mat.side = THREE.DoubleSide; mat.forceSinglePass = true;
   m.position.y = y; m.receiveShadow = false; m.name = 'sea';
   m.userData.time = mat.userData.time;
   return m;
@@ -78,7 +78,7 @@ export function seaMesh(coast, y, colors) {
 export function bayMesh(shore, y, colors) {
   const mat = waterMaterial(colors);
   const m = new THREE.Mesh(shoreGeometry(shore.map(([x, z]) => [x, z, 0, 1]), OFFSETS, false), mat);
-  mat.side = THREE.DoubleSide;
+  mat.side = THREE.DoubleSide; mat.forceSinglePass = true;
   m.position.y = y; m.name = 'sea';
   m.userData.time = mat.userData.time;
   return m;
@@ -106,7 +106,7 @@ export function riverMesh(river, time) {
   for (const [name, array, size] of [['position', pos, 3], ['normal', up, 3], ['aShore', shore, 1], ['aFlow', flow, 3]]) g.setAttribute(name, new THREE.BufferAttribute(array, size));
   g.setIndex(idx);
   const mat = waterMaterial(RIVER_LOOK[river.look] || {}, true, time);
-  mat.side = THREE.DoubleSide;
+  mat.side = THREE.DoubleSide; mat.forceSinglePass = true;
   const mesh = new THREE.Mesh(g, mat); mesh.name = river.id; mesh.receiveShadow = false;
   return mesh;
 }

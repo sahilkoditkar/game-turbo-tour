@@ -40,7 +40,7 @@ function model() {
 /** Two opposite shafts of light, brightest at the lamp and along their middle. */
 function beams() {
   const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending, uniforms: { uPower: { value: 0.34 } },
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.AdditiveBlending, uniforms: { uPower: { value: 0.34 } },
     vertexShader: 'varying vec2 vUv; varying vec3 vN; varying vec3 vE;\nvoid main() { vUv = uv; vec4 e = modelViewMatrix * vec4(position, 1.0); vE = -e.xyz; vN = normalMatrix * normal; gl_Position = projectionMatrix * e; }',
     fragmentShader: 'uniform float uPower; varying vec2 vUv; varying vec3 vN; varying vec3 vE;\nvoid main() { float rim = abs(dot(normalize(vN), normalize(vE))); float a = uPower * pow(vUv.y, 2.2) * smoothstep(0.0, 0.55, rim); gl_FragColor = vec4(vec3(1.0, 0.95, 0.78) * a, a); }',
   });

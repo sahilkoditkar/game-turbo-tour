@@ -98,7 +98,7 @@ export function setFinish(renderer, on) {
 /**
  * Compile a scene's shaders the way they will be drawn (the finishing step needs its own
  * versions). Where the browser cannot do that in the background, waiting for them is split
- * up, with `tick` awaited in between, so that the page does not freeze.
+ * up, with `tick(share done)` awaited in between, so that the page does not freeze.
  */
 export async function compile(renderer, scene, camera, tick) {
   if (post) { post._resize(); renderer.setRenderTarget(post.hdr); }
@@ -108,7 +108,53 @@ export async function compile(renderer, scene, camera, tick) {
   let t = performance.now();
   for (const p of [...renderer.info.programs]) {
     p.getUniforms();      // waits until this one is linked
-    if (performance.now() - t > 30) { await tick(); t = performance.now(); }
+    if (performance.now() - t > 30) { await tick(0); t = performance.now(); }
+  }
+  await firstDraws(renderer, scene, camera, tick);
+}
+
+/** Wait until the graphics card has caught up, without holding up the page. */
+export async function drawn(renderer) {
+  const gl = renderer.getContext(), fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!fence) return;
+  gl.flush();
+  for (const t = performance.now(); performance.now() - t < 5000;) {
+    if (gl.clientWaitSync(fence, 0, 0) !== gl.TIMEOUT_EXPIRED) break;      // done, or the context is gone
+    await new Promise((r) => setTimeout(r, 4));
+  }
+  gl.deleteSync(fence);
+}
+
+/**
+ * A graphics driver finishes a shader only when something is drawn with it. So draw one object of
+ * each kind, a few at a time, or the first picture would do all of that at once and freeze.
+ */
+async function firstDraws(renderer, scene, camera, tick) {
+  const LAYER = 31, one = new Map(), lights = [], eye = camera.layers.mask, auto = renderer.shadowMap.autoUpdate;
+  scene.traverse((o) => {
+    if (o.isLight) { lights.push(o); return; }
+    for (const m of [].concat(o.material || [])) for (const p of renderer.properties.get(m).programs?.values() || []) if (!one.has(p.id)) one.set(p.id, o);
+  });
+  const objects = [...new Set(one.values())], had = objects.map((o) => o.frustumCulled);
+  for (const l of lights) l.layers.enable(LAYER);
+  camera.layers.set(LAYER);
+  try {
+    renderer.shadowMap.autoUpdate = false;
+    for (let i = 0; i < objects.length; i += 3) {
+      const some = objects.slice(i, i + 3);
+      for (const o of some) { o.layers.enable(LAYER); o.frustumCulled = false; }
+      if (post) renderer.setRenderTarget(post.hdr);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      for (const o of some) o.layers.disable(LAYER);
+      await drawn(renderer);
+      await tick(Math.min(1, (i + 3) / objects.length));
+    }
+  } finally {
+    objects.forEach((o, i) => { o.layers.disable(LAYER); o.frustumCulled = had[i]; });
+    for (const l of lights) l.layers.disable(LAYER);
+    camera.layers.mask = eye; renderer.shadowMap.autoUpdate = auto;
+    renderer.setRenderTarget(null);
   }
 }
 
