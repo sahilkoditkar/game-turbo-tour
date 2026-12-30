@@ -209,4 +209,8 @@ export const leafAtlas = () => once('leaves', () => {
 });
 
 /** Make the textures a scene needs, one per step, so a loading screen can keep painting. */
-export async function warmTextures(tick = async () => {}) { for (const f of [groundDetail, asphaltDetail, waterDetail, leafAtlas]) { f(); await tick(); } }
+export async function warmTextures(tick = async () => {}, level = 'high') {
+  if (level === 'low') quality.aniso = 2;
+  const list = [groundDetail, asphaltDetail, waterDetail, leafAtlas];
+  for (let i = 0; i < list.length; i++) { list[i](); await tick((i + 1) / list.length); }
+}

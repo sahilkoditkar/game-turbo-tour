@@ -8,7 +8,8 @@ import { HUD } from './hud.js';
 import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
 import { wind } from './nature.js';
-import { drawViews } from './post.js';
+import { drawViews, compile } from './post.js';
+import { warmTextures } from './textures.js';
 import { buildSky, buildBackdrop } from './sky.js';
 import { substeps, MAX_FRAME } from './step.js';
 import { fmtTime, fmtDelta } from './format.js';
@@ -21,10 +22,11 @@ export class Race {
    * steps, and the shaders are compiled and the first frame drawn behind the loading screen.
    */
   static async create(o, tick = () => {}) {
+    await warmTextures((f) => tick('Mixing the asphalt', f * 0.15), o.config.quality);
     await tick('Building the circuit', 0.15);
     const race = new Race(o);
     await tick('Warming up the graphics', 0.7);
-    await o.renderer.compileAsync(race.scene, race.cameras[0]);
+    await compile(o.renderer, race.scene, race.cameras[0]);
     race.render();
     await tick('Ready', 1);
     race._setupAudio();

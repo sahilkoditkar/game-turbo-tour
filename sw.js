@@ -8,8 +8,8 @@ const WAIT = 4000;
 const FIXED = ['vendor/three.module.min.js', 'assets/favicon.svg', 'assets/favicon-32.png', 'assets/favicon-192.png', 'assets/apple-touch-icon.png'];
 const CODE = [
   './', 'style.css', 'showroom.html', 'site.webmanifest',
-  ...['ai', 'audio', 'batcher', 'car', 'career', 'carkit', 'carmodels', 'crash', 'data', 'dom', 'format', 'fx', 'garage3d', 'grid', 'ground',
-    'horizon', 'horizonhud', 'hud', 'input', 'loading', 'look', 'main', 'menunav', 'nature', 'props', 'quality', 'race', 'save', 'scenekit', 'scenery',
+  ...['ai', 'audio', 'batcher', 'car', 'career', 'carkit', 'carmodels', 'crash', 'data', 'dom', 'facade', 'format', 'fx', 'garage3d', 'grid', 'ground',
+    'horizon', 'horizonhud', 'hud', 'input', 'loading', 'look', 'main', 'menunav', 'nature', 'post', 'props', 'quality', 'race', 'save', 'scenekit', 'scenery',
     'settings', 'setup', 'showroom', 'sky', 'step', 'studio', 'surface', 'textures', 'track', 'trackart', 'tracks', 'traffic', 'ui', 'water', 'widgets', 'world', 'worlddef', 'worldmap',
   ].map((m) => `src/${m}.js`),
 ];

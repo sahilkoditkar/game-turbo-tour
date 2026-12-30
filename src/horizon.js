@@ -10,7 +10,8 @@ import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, r
 import { buildSky, buildBackdrop } from './sky.js';
 import { addGroundAttributes, groundMaterial, roadMaterial, blockMaterial, addDetail } from './ground.js';
 import { facadeMaterial, facadeUV } from './facade.js';
-import { drawViews } from './post.js';
+import { drawViews, compile } from './post.js';
+import { warmTextures } from './textures.js';
 import { seaMesh } from './water.js';
 import { vegetationMesh, vegetationSteps, hasGrass, wind } from './nature.js';
 import { substeps, MAX_FRAME } from './step.js';
@@ -46,6 +47,7 @@ export class Horizon {
   static async create(o, tick = () => {}) {
     const world = await World.create((label, f) => tick(label, f * 0.45));
     await tick('Laying the asphalt', 0.45);
+    await warmTextures(() => tick('Laying the asphalt', 0.47), o.quality);
     const h = new Horizon({ ...o, world });
     await h._load(tick);
     return h;
@@ -123,7 +125,7 @@ export class Horizon {
     await tick('Drawing the map', 0.82);
     terrainLayer(this.world);        // the radar's and the map's background: made here, not on the first frame
     await tick('Warming up the graphics', 0.9);
-    await this.renderer.compileAsync(this.scene, this.camera);
+    await compile(this.renderer, this.scene, this.camera);
     this.render();                   // the first frame uploads every buffer and texture: behind the loading screen
     await tick('Ready', 1);
     this._setupAudio();

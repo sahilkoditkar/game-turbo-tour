@@ -28,3 +28,10 @@ export function setupRenderer(renderer) {
   renderer.toneMappingExposure = 1;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
 }
+
+const SUN_AZ = Math.atan2(80, 120);
+/** Direction to the sun (or moon) of a theme: the sky, the light and the shadows all use it. */
+export function sunDirection(th) {
+  const e = THREE.MathUtils.degToRad(th.sunElev ?? 30);
+  return new THREE.Vector3(Math.cos(SUN_AZ) * Math.cos(e), Math.sin(e), Math.sin(SUN_AZ) * Math.cos(e));
+}

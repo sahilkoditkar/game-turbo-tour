@@ -3,7 +3,7 @@
 // third-person chase camera.
 import * as THREE from 'three';
 import { TIERS } from './quality.js';
-import { sunDirection } from './sky.js';
+import { sunDirection } from './look.js';
 
 const clamp = THREE.MathUtils.clamp;
 const SUN_DIST = 230;

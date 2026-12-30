@@ -95,6 +95,14 @@ export function setFinish(renderer, on) {
   else if (!on && post) { post.dispose(); post = null; }
 }
 
+/** Compile a scene's shaders the way they will be drawn (the finishing step needs its own versions). */
+export function compile(renderer, scene, camera) {
+  if (post) { post._resize(); renderer.setRenderTarget(post.hdr); }
+  const done = renderer.compileAsync(scene, camera);
+  renderer.setRenderTarget(null);
+  return done;
+}
+
 /** Draw views [{ scene, camera, x, y, w, h }] with the finishing step, or straight to the screen without it. */
 export function drawViews(renderer, views) {
   if (post) { post.render(views); return; }
