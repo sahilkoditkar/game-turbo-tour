@@ -7,6 +7,7 @@ import { collideCars, crashShake } from './crash.js';
 import { HUD } from './hud.js';
 import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
+import { wind } from './nature.js';
 import { buildSky, buildBackdrop } from './sky.js';
 import { substeps, MAX_FRAME } from './step.js';
 import { fmtTime, fmtDelta } from './format.js';
@@ -50,11 +51,12 @@ export class Race {
     this.track = new Track(o.config.track, this.quality);
     this.theme = this.track.theme;
     this.scene.fog = new THREE.Fog(this.theme.fog, this.theme.night ? 140 : 180, this.theme.night ? 950 : 1400);
-    buildSky(this.scene, this.theme);
+    this.sky = buildSky(this.scene, this.theme, this.renderer, { seed: this.track.def.id.length * 131 + 7, quality: this.quality });
     // the coastal sea lies off the +z side of the track: keep the backdrop low there
-    buildBackdrop(this.scene, this.theme, { seed: this.track.def.id.length * 131 + 7, seaDir: this.theme.water !== null ? Math.PI / 2 : null });
+    buildBackdrop(this.scene, this.theme, { quality: this.quality, seed: this.track.def.id.length * 131 + 7, seaDir: this.theme.water !== null ? Math.PI / 2 : null });
     this.scene.add(this.track.group);
-    this.scene.add(buildScenery(this.track, this.quality));
+    this.scenery = buildScenery(this.track, this.quality);
+    this.scene.add(this.scenery);
     this._lights();
     this._environment();
 
@@ -83,9 +85,9 @@ export class Race {
   }
 
   _environment() {
-    this.envTex = buildEnvironment(this.renderer, this.theme);
+    this.envTex = buildEnvironment(this.renderer, this.theme, this.sky);
     this.scene.environment = this.envTex;
-    this.scene.environmentIntensity = this.theme.night ? 0.5 : 0.9;
+    this.scene.environmentIntensity = this.theme.env ?? 0.6;
   }
 
   _setupGhost() {
@@ -216,6 +218,8 @@ export class Race {
     if (this.paused) return;
     dt = Math.min(dt, MAX_FRAME);
     this.elapsed += dt;
+    wind.value = this.elapsed;
+    if (this.scenery.userData.sea) this.scenery.userData.sea.value = this.elapsed;
 
     // Countdown
     if (this.state === 'countdown') {

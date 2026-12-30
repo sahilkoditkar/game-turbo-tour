@@ -6,6 +6,7 @@ import { MenuNav } from './menunav.js';
 import { Loading, paint } from './loading.js';
 import { disposeCarMesh } from './carmodels.js';
 import { cameraPrefs, VIEWS } from './scenekit.js';
+import { setupRenderer } from './look.js';
 import { TIERS, LEVELS, guessLevel, gpuName, Governor } from './quality.js';
 import { setUnits, speedUnit } from './format.js';
 import { cleanGhost } from './save.js';
@@ -66,11 +67,7 @@ class App {
     // Asking the driver for every shader's log makes the page wait for each compile in turn (over
     // a second in all): only worth it when looking for a shader bug, with ?debug in the address.
     this.renderer.debug.checkShaderErrors = /[?&]debug\b/.test(location.search);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    setupRenderer(this.renderer);
     this.gpu = gpuName(this.renderer.getContext());
 
     this.input = new Input();

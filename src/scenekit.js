@@ -1,24 +1,27 @@
 // Scene pieces shared by the circuit races and the open world: sun with a
-// player-following shadow camera, a cheap procedural environment map, and the
+// player-following shadow camera, reflections of the scene's own sky, and the
 // third-person chase camera.
 import * as THREE from 'three';
 import { TIERS } from './quality.js';
+import { sunDirection } from './sky.js';
 
 const clamp = THREE.MathUtils.clamp;
-const SUN_DIR = new THREE.Vector3(120, 180, 80);
+const SUN_DIST = 230;
 
-/** Hemisphere + directional sun. Returns the sun (its target is added to the scene too). */
+/** The sun and the light of the sky. Returns the sun (its target is added to the scene too). */
 export function buildSun(scene, th, castShadow, size = 90, quality = 'high') {
-  scene.add(new THREE.HemisphereLight(th.sky, th.ground, th.ambient * 2.4));
-  const sun = new THREE.DirectionalLight(th.night ? 0x9fb0ff : 0xfff4e0, th.sun * 3.0);
-  sun.position.copy(SUN_DIR);
+  // the sky map lights the shade; this adds the glow thrown back up by the ground
+  scene.add(new THREE.HemisphereLight(th.sky, th.ground, th.ambient));
+  const sun = new THREE.DirectionalLight(th.sunLight ?? (th.night ? 0x9fb0ff : 0xffe9cb), th.sun * 3.6);
+  sun.userData.dir = sunDirection(th);
+  sun.position.copy(sun.userData.dir).multiplyScalar(SUN_DIST);
   sun.castShadow = castShadow;
   const res = (TIERS[quality] || TIERS.high).shadow || 1024;
   sun.shadow.mapSize.set(res, res);
-  sun.shadow.camera.near = 10; sun.shadow.camera.far = 600;
+  sun.shadow.camera.near = 10; sun.shadow.camera.far = 480;
   sun.shadow.camera.left = -size; sun.shadow.camera.right = size;
   sun.shadow.camera.top = size; sun.shadow.camera.bottom = -size;
-  sun.shadow.bias = -0.0008;
+  sun.shadow.bias = -0.00025; sun.shadow.normalBias = (2 * size / res) * 0.9;   // about a texel: no stripes, and shadows still touch what casts them
   sun.shadow.camera.updateProjectionMatrix();
   scene.add(sun);
   scene.add(sun.target);
@@ -28,7 +31,7 @@ export function buildSun(scene, th, castShadow, size = 90, quality = 'high') {
 /** Point the sun's shadow camera at `focus`, snapped to the shadow map's texel grid so edges don't shimmer. */
 export function aimSun(sun, focus) {
   if (!sun.userData.basis) {
-    const dir = SUN_DIR.clone().normalize();
+    const dir = sun.userData.dir;
     const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), dir).normalize();
     const up = new THREE.Vector3().crossVectors(dir, right).normalize();
     sun.userData.basis = { right, up, dir };
@@ -39,27 +42,30 @@ export function aimSun(sun, focus) {
   const r = focus.dot(b.right), u = focus.dot(b.up), d = focus.dot(b.dir);
   const rs = Math.round(r / texel) * texel, us = Math.round(u / texel) * texel;
   focus.set(0, 0, 0).addScaledVector(b.right, rs).addScaledVector(b.up, us).addScaledVector(b.dir, d);
-  sun.position.set(focus.x + SUN_DIR.x, focus.y + SUN_DIR.y, focus.z + SUN_DIR.z);
+  sun.position.copy(focus).addScaledVector(b.dir, SUN_DIST);
   sun.target.position.copy(focus);
 }
 
-/** Cheap procedural environment map so paint and glass have reflections. Free it with disposeEnvironment(). */
-export function buildEnvironment(renderer, th) {
-  const env = new THREE.Scene();
-  const skyMat = new THREE.ShaderMaterial({
-    side: THREE.BackSide,
-    uniforms: { top: { value: new THREE.Color(th.sky) }, bottom: { value: new THREE.Color(th.ground) }, horizon: { value: new THREE.Color(th.fog) } },
-    vertexShader: 'varying vec3 vW; void main(){ vW = (modelMatrix * vec4(position,1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-    fragmentShader: 'uniform vec3 top; uniform vec3 bottom; uniform vec3 horizon; varying vec3 vW; void main(){ float h = normalize(vW).y; vec3 c = h > 0.0 ? mix(horizon, top, pow(h, 0.6)) : mix(horizon, bottom, pow(-h, 0.5)); gl_FragColor = vec4(c, 1.0); }',
-  });
-  env.add(new THREE.Mesh(new THREE.SphereGeometry(50, 16, 8), skyMat));
-  const sunDisc = new THREE.Mesh(new THREE.SphereGeometry(4, 8, 8), new THREE.MeshBasicMaterial({ color: th.night ? 0x334466 : 0xffffff }));
-  sunDisc.position.set(20, 30, 14);
-  env.add(sunDisc);
+/**
+ * What paint, glass and water reflect, and the soft light in the shade: the scene's own sky
+ * over a ring of its land and a disc of road. Free it with disposeEnvironment().
+ */
+export function buildEnvironment(renderer, th, dome) {
+  const env = new THREE.Scene(), land = new THREE.Color(th.ground).multiplyScalar(th.night ? 0.3 : 0.62), road = new THREE.Color(th.road ?? 0x55565a).multiplyScalar(th.night ? 0.5 : 0.9);
+  const below = new THREE.Mesh(new THREE.SphereGeometry(40, 32, 12, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthTest: false,
+    uniforms: { haze: { value: new THREE.Color(th.fog) }, land: { value: land }, road: { value: road } },
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 haze, land, road; varying vec3 vP; void main(){ float h = -normalize(vP).y; vec3 c = mix(land, haze, exp(-h * 26.0) * 0.8); c = mix(c, road, smoothstep(0.10, 0.22, h)); gl_FragColor = vec4(c, 1.0); }',
+  }));
+  below.renderOrder = 1;
+  const parent = dome.parent;
+  env.add(dome, below);
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const rt = pmrem.fromScene(env, 0.04);
+  const rt = pmrem.fromScene(env, 0);
   pmrem.dispose();
-  env.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
+  if (parent) parent.add(dome); else env.remove(dome);
+  below.geometry.dispose(); below.material.dispose();
   rt.texture.userData.renderTarget = rt;   // free it with disposeEnvironment(): the texture alone can't release a render target
   return rt.texture;
 }
@@ -103,11 +109,17 @@ export function disposeScene(root) {
     if (o.isLight && o.dispose) o.dispose();
     if (!o.material) return;
     for (const m of [].concat(o.material)) {
-      for (const k of Object.keys(m)) if (m[k] && m[k].isTexture) m[k].dispose();
-      if (m.uniforms) for (const u of Object.values(m.uniforms)) if (u && u.value && u.value.isTexture) u.value.dispose();
+      for (const k of Object.keys(m)) if (m[k] && m[k].isTexture) freeTexture(m[k]);
+      if (m.uniforms) for (const u of Object.values(m.uniforms)) if (u && u.value && u.value.isTexture) freeTexture(u.value);
       m.dispose();
     }
   });
+}
+
+/** Textures every scene uses (textures.js) stay; a painted one goes with its render target. */
+function freeTexture(t) {
+  if (t.userData.keep) return;
+  if (t.userData.renderTarget) t.userData.renderTarget.dispose(); else t.dispose();
 }
 
 /** Free an environment map from buildEnvironment (its render target, not just the texture). */

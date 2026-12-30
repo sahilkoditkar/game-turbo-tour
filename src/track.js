@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { THEMES } from './tracks.js';
 import { SampleGrid } from './grid.js';
+import { roadMaterial, blockMaterial, addDetail } from './ground.js';
 
 const SPACING = 2; // metres between samples along the centreline
 const ROAD_SCALE = 1.4; // track widths in tracks.js are scaled by this: wide arcade roads
@@ -357,42 +358,42 @@ export class Track {
     // Road surface
     // about one lane per 6 m of road: 3 lanes on most tracks, 4 on the widest
     const lanes = Math.max(2, Math.min(4, Math.round((this.halfWidth * 2) / 6)));
-    const roadTex = makeRoadTexture(th, lanes);
-    roadTex.wrapT = THREE.RepeatWrapping;
-    roadTex.wrapS = THREE.ClampToEdgeWrapping;
-    const road = this._strip(N, HW, NHW, 0.12, (i, side) => [side === 0 ? 0 : 1, (i * SPACING) / 12]);
-    const roadMat = new THREE.MeshStandardMaterial({ map: roadTex, roughness: 0.85, metalness: 0.02, color: 0xffffff });
+    const along = this.open ? SPACING : Math.max(1, Math.round((N * SPACING) / 12)) * 12 / N;   // metres per sample, a whole number of dashes round a lap
+    const metres = (i, side) => [side, i * along];
+    const road = this._strip(N, HW, NHW, 0.12, metres);
+    const roadMat = roadMaterial({ color: th.road, width: this.halfWidth * 2, lanes, centre: lanes % 2 === 0 ? 'solid' : null, racing: true, wet: th.night ? 0.75 : 0, dust: th.ground });
     const roadMesh = new THREE.Mesh(road, roadMat);
     roadMesh.receiveShadow = true;
     this.group.add(roadMesh);
 
     // Runoff (gravel/grass verge between road and wall)
-    const runoffMat = new THREE.MeshStandardMaterial({ color: th.night ? 0x333540 : lerpColor(th.ground, 0x8a8a80, 0.55), roughness: 1 });
+    const runoffMat = addDetail(new THREE.MeshStandardMaterial({ color: th.night ? 0x3a3b42 : lerpColor(th.ground, 0x8c8474, 0.62), roughness: 1 }), { mix: [0, 1, 0], scale: 0.3, amount: 0.9 });
     const runoffL = this._strip(N, (q) => q.wall + 0.5, (q) => q.hw + 1.1, 0.1);
     const runoffR = this._strip(N, (q) => -q.hw - 1.1, (q) => -q.wall - 0.5, 0.1);
     for (const g of [runoffL, runoffR]) { const m = new THREE.Mesh(g, runoffMat); m.receiveShadow = true; this.group.add(m); }
 
     // Curbs (red/white) at corners, plain grey elsewhere
-    const curbL = this._strip(N, (q) => q.hw + 1.1, HW, 0.13, null, (i) => curbColor(this.samples[i].curv, i));
-    const curbR = this._strip(N, NHW, (q) => -q.hw - 1.1, 0.13, null, (i) => curbColor(this.samples[i].curv, i));
-    const curbMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8 });
+    const block = this.open ? 2 : (N * along) / Math.max(1, Math.round((N * along) / 4)) / 2;   // block length: whole pairs round a lap
+    const bend = (i) => (Math.abs(this.samples[i % N].curv) < 0.006 ? 0 : 1);
+    const curbL = this._strip(N, (q) => q.hw + 1.1, HW, 0.13, metres, bend);
+    const curbR = this._strip(N, NHW, (q) => -q.hw - 1.1, 0.13, metres, bend);
+    const curbMat = blockMaterial({ block, bare: 0x7f7f7d });
     for (const g of [curbL, curbR]) { const m = new THREE.Mesh(g, curbMat); m.receiveShadow = true; this.group.add(m); }
 
-    // Barriers
+    // Barriers: concrete, painted in blocks on the outside of bends
     const wallH = 1.1;
-    const wallMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0.1, side: THREE.DoubleSide });
+    const wallMat = blockMaterial({ block: block * 2, wall: true, double: true, bare: th.night ? 0x74767e : 0xa9a7a0, a: th.night ? 0x1f5fd0 : 0xc4261d });
+    const railMat = addDetail(new THREE.MeshStandardMaterial({ color: th.night ? 0x5c5e66 : 0x8b8984, roughness: 0.85 }), { scale: 0.4, amount: 0.7 });
+    const near = (i) => { let k = 0; for (let d = -8; d <= 8; d += 4) k = Math.max(k, bend((i + d + N) % N)); return k; };
     for (const side of [1, -1]) {
-      const g = this._wall(N, (q) => side * q.wall, wallH, (i) => {
-        const band = Math.floor(i / 6) % 2;
-        if (th.night) return band ? 0x2f80ff : 0xf5f5f5;
-        return band ? 0xe53935 : 0xf4f4f4;
-      });
+      const g = this._wall(N, (q) => side * q.wall, wallH, near, along);
       const m = new THREE.Mesh(g, wallMat);
       m.castShadow = highQ; m.receiveShadow = true;
       this.group.add(m);
       // top rail
-      const rail = this._strip(N, (q) => side * q.wall + 0.35, (q) => side * q.wall - 0.35, wallH, null, () => 0x6d7078);
-      this.group.add(new THREE.Mesh(rail, wallMat));
+      const rail = this._strip(N, (q) => side * q.wall + 0.35, (q) => side * q.wall - 0.35, wallH, metres);
+      const top = new THREE.Mesh(rail, railMat); top.receiveShadow = true;
+      this.group.add(top);
     }
 
     // Start / finish line
@@ -465,115 +466,59 @@ export class Track {
     });
   }
 
-  /** Closed triangle strip between lateral offsets a (left) and b (right). */
+  /**
+   * Triangle strip between lateral offsets a (left) and b (right). On a loop the first pair of
+   * points is repeated at the end, so texture coordinates run on across the seam.
+   * uvFn(i, side) and colorFn(i) (0..1, stored in the vertex colour) may be asked for i = N there.
+   */
   _strip(N, a, b, y, uvFn = null, colorFn = null) {
-    const pos = new Float32Array(N * 2 * 3);
-    const uv = new Float32Array(N * 2 * 2);
-    const col = colorFn ? new Float32Array(N * 2 * 3) : null;
-    const c = new THREE.Color();
-    for (let i = 0; i < N; i++) {
-      const s = this.samples[i];
-      const A = typeof a === 'function' ? a(s, i) : a, Bv = typeof b === 'function' ? b(s, i) : b;
-      const ax = s.p.x + s.n.x * A, az = s.p.z + s.n.z * A;
-      const bx = s.p.x + s.n.x * Bv, bz = s.p.z + s.n.z * Bv;
-      const yy = s.p.y + y;
-      pos.set([ax, yy, az, bx, yy, bz], i * 6);
-      const ua = uvFn ? uvFn(i, 0) : [0, i * SPACING / 8], ub = uvFn ? uvFn(i, 1) : [1, i * SPACING / 8];
+    const M = this.open ? N : N + 1;
+    const pos = new Float32Array(M * 6), uv = new Float32Array(M * 4), col = colorFn ? new Float32Array(M * 6) : null;
+    for (let i = 0; i < M; i++) {
+      const s = this.samples[i % N];
+      const A = typeof a === 'function' ? a(s, i) : a, B = typeof b === 'function' ? b(s, i) : b, yy = s.p.y + y;
+      pos.set([s.p.x + s.n.x * A, yy, s.p.z + s.n.z * A, s.p.x + s.n.x * B, yy, s.p.z + s.n.z * B], i * 6);
+      const ua = uvFn ? uvFn(i, 0) : [0, i * SPACING], ub = uvFn ? uvFn(i, 1) : [1, i * SPACING];
       uv.set([ua[0], ua[1], ub[0], ub[1]], i * 4);
-      if (col) { c.set(colorFn(i)); col.set([c.r, c.g, c.b, c.r, c.g, c.b], i * 6); }
+      if (col) col.fill(colorFn(i), i * 6, i * 6 + 6);
     }
-    const idx = [];
-    for (let i = 0; i < (this.open ? N - 1 : N); i++) {
-      const j = (i + 1) % N;
-      const a0 = i * 2, b0 = i * 2 + 1, a1 = j * 2, b1 = j * 2 + 1;
-      idx.push(a0, b0, a1, b0, b1, a1);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g;
+    return stripGeometry(pos, uv, col, M, false);
   }
 
-  _wall(N, offset, h, colorFn) {
-    const pos = new Float32Array(N * 2 * 3);
-    const col = new Float32Array(N * 2 * 3);
-    const uv = new Float32Array(N * 2 * 2);
-    const c = new THREE.Color();
-    for (let i = 0; i < N; i++) {
-      const s = this.samples[i];
+  /** An upright wall at a lateral offset, from 3 m under the road to h above it. Texture: x up the visible part, y metres along. */
+  _wall(N, offset, h, colorFn, along = SPACING) {
+    const M = this.open ? N : N + 1;
+    const pos = new Float32Array(M * 6), uv = new Float32Array(M * 4), col = new Float32Array(M * 6);
+    for (let i = 0; i < M; i++) {
+      const s = this.samples[i % N];
       const off = typeof offset === 'function' ? offset(s, i) : offset;
       const x = s.p.x + s.n.x * off, z = s.p.z + s.n.z * off;
       pos.set([x, s.p.y - 3, z, x, s.p.y + h, z], i * 6);
-      c.set(colorFn(i)); col.set([c.r, c.g, c.b, c.r, c.g, c.b], i * 6);
-      uv.set([i / N, 0, i / N, 1], i * 4);
+      uv.set([-3 / h, i * along, 1, i * along], i * 4);
+      col.fill(colorFn(i), i * 6, i * 6 + 6);
     }
-    const idx = [];
-    for (let i = 0; i < (this.open ? N - 1 : N); i++) {
-      const j = (i + 1) % N;
-      idx.push(i * 2, j * 2, i * 2 + 1, i * 2 + 1, j * 2, j * 2 + 1);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g;
+    return stripGeometry(pos, uv, col, M, true);
   }
+}
+
+/** Join M pairs of points into a strip; the last pair of a loop takes the first one's normals. */
+function stripGeometry(pos, uv, col, M, wall) {
+  const idx = [];
+  for (let i = 0; i < M - 1; i++) { const a = i * 2, b = a + 1, c = a + 2, d = a + 3; if (wall) idx.push(a, c, b, b, c, d); else idx.push(a, b, c, b, d, c); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
 }
 
 function smoothstep(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 
-function curbColor(curv, i) {
-  if (Math.abs(curv) < 0.006) return 0x8c8f96;
-  return Math.floor(i / 3) % 2 ? 0xe53935 : 0xf4f4f4;
-}
-
 function lerpColor(a, b, t) {
   const ca = new THREE.Color(a), cb = new THREE.Color(b);
   return ca.lerp(cb, t).getHex();
-}
-
-/**
- * Clean, even asphalt with bold markings: solid white edge lines and dashed white lane dividers
- * (4.5 m dash, 7.5 m gap over the 12 m repeat). With an even number of lanes the
- * centre divider is a solid yellow line instead.
- */
-function makeRoadTexture(theme, lanes = 3) {
-  const W = 512, H = 256;
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const ctx = c.getContext('2d');
-  const base = new THREE.Color(theme.road).offsetHSL(0, 0.02, 0.02);
-  ctx.fillStyle = `rgb(${base.r * 255 | 0},${base.g * 255 | 0},${base.b * 255 | 0})`;
-  ctx.fillRect(0, 0, W, H);
-  // just a trace of grain so the surface doesn't look like plastic
-  const img = ctx.getImageData(0, 0, W, H);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const n = (Math.random() - 0.5) * 5;
-    img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n;
-  }
-  ctx.putImageData(img, 0, 0);
-  // edge lines
-  const line = 9;
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(10, 0, line, H);
-  ctx.fillRect(W - 10 - line, 0, line, H);
-  // lane dividers
-  const dash = Math.round(H * 4.5 / 12);
-  for (let k = 1; k < lanes; k++) {
-    const x = Math.round(10 + line + (W - 2 * (10 + line)) * (k / lanes)) - line / 2;
-    if (lanes % 2 === 0 && k === lanes / 2) { ctx.fillStyle = 'rgba(255,205,40,0.95)'; ctx.fillRect(x, 0, line, H); continue; }
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(x, 0, line, dash);
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
 }
 
 export function makeCheckerTexture() {

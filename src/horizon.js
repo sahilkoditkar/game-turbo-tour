@@ -2,14 +2,15 @@
 // player, with the circuits as drive-up events, speed traps, drift zones, speed
 // zones and bonus boards. Progress lives in profile.horizon.
 import * as THREE from 'three';
-import { World, fbm, smoothstep, mulberry32, coastDist } from './world.js';
+import { World, fbm, smoothstep, mulberry32, coastDist, coastline } from './world.js';
 import { Car } from './car.js';
 import { disposeCarMesh } from './carmodels.js';
 import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
-import { buildSky } from './sky.js';
-import { addBandAttributes, bandMaterial } from './bands.js';
-import { vegetationMesh, vegetationSteps } from './nature.js';
+import { buildSky, buildBackdrop } from './sky.js';
+import { addGroundAttributes, groundMaterial, roadMaterial, blockMaterial, addDetail } from './ground.js';
+import { seaMesh } from './water.js';
+import { vegetationMesh, vegetationSteps, hasGrass, wind } from './nature.js';
 import { substeps, MAX_FRAME } from './step.js';
 import { fmtSpeed } from './format.js';
 import { terrainLayer } from './worldmap.js';
@@ -33,7 +34,7 @@ const HURRY_MS = 8;       // ... when the nearest missing chunk is close enough 
 const PROP_DRAW = 900;    // markers, gantries and boards further than this are not drawn (beams always are)
 const clamp = THREE.MathUtils.clamp;
 
-const ROAD_COLORS = { highway: 0x3a3a40, road: 0x3c3c42, lane: 0x45444a, dirt: 0x8a7352, street: 0x36363c, pad: 0x3b3b41 };
+const ROAD_COLORS = { highway: 0x57585b, road: 0x5a5a5c, lane: 0x626163, dirt: 0x937650, street: 0x525357, pad: 0x595a5c };
 
 export class Horizon {
   /**
@@ -65,11 +66,12 @@ export class Horizon {
     this.batcher = new Batcher(this.scene);   // chunk meshes, one draw call per shared material
     const th = this.world.theme;
     this.scene.fog = new THREE.Fog(th.fog, 300, 1900);
-    buildSky(this.scene, th);
+    const dome = buildSky(this.scene, th, this.renderer, { seed: 41, quality: this.quality });
+    buildBackdrop(this.scene, { ...th, backdrop: 'isles' }, { quality: this.quality, seed: 77, haze: 0.86 });   // other islands, far off in the haze
     this.sun = buildSun(this.scene, th, this.highQ, 100, this.quality);
-    this.envTex = buildEnvironment(this.renderer, th);
+    this.envTex = buildEnvironment(this.renderer, th, dome);
     this.scene.environment = this.envTex;
-    this.scene.environmentIntensity = 0.9;
+    this.scene.environmentIntensity = th.env ?? 0.6;
 
     this.tmp = new THREE.Vector3(); this.tmp2 = new THREE.Vector3();
     this.chunks = new Map();
@@ -234,16 +236,15 @@ export class Horizon {
     const g = new THREE.Group();
     const pieces = [];   // every strip, merged below into one mesh per material per map tile
     const add = (geo, mat) => pieces.push([geo, mat]);
-    const texByKind = {}, matByKind = {}, shMats = {};
-    const padTex = makeWorldRoadTexture('pad', 0);
-    const padMat = new THREE.MeshStandardMaterial({ map: padTex, roughness: 0.9, metalness: 0.02 });
+    const matByKind = {}, shMats = {};
+    const padMat = roadMaterial({ color: ROAD_COLORS.pad, lanes: 0 });
     for (const road of this.world.roads) {
-      if (!texByKind[road.kind]) texByKind[road.kind] = makeWorldRoadTexture(road.kind, road.width);
-      const tex = texByKind[road.kind];
       const yo = road.yOff;
-      const reps = road.closed ? Math.max(1, Math.round(road.length / 14)) : road.length / 14;
-      const uv = (li, side) => [side === 0 ? 0 : 1, (li / road.n) * reps];
-      const mat = matByKind[road.kind] || (matByKind[road.kind] = new THREE.MeshStandardMaterial({ map: tex, roughness: road.kind === 'dirt' ? 1 : 0.9, metalness: 0.02 }));
+      const every = road.kind === 'highway' ? 15 : 12;       // a whole number of dashes round a loop
+      const reps = road.closed ? Math.max(1, Math.round(road.length / every)) * every : road.length;
+      const uv = (li, side) => [side, (li / road.n) * reps];
+      const wide = road.kind === 'highway' || road.kind === 'road', dirt = road.kind === 'dirt';
+      const mat = matByKind[road.kind] || (matByKind[road.kind] = roadMaterial({ color: ROAD_COLORS[road.kind], width: road.width, lanes: dirt ? 0 : wide ? 4 : 2, centre: wide ? 'solid' : null, dirt, dash: road.kind === 'highway' ? [5, 15] : [4, 12], dust: dirt ? 0x6f7a44 : 0x8a8068 }));
       // Inside junctions the surface is plain asphalt (no edge or centre lines running
       // across the other road). A minor road there sits a few centimetres under the
       // major so the two never fight; both lie on the major road's surface.
@@ -260,8 +261,8 @@ export class Horizon {
       // on whichever side another road joins
       const street = road.kind === 'street';
       const shW = street ? 2.4 : 2.8;
-      const shColor = street ? 0x9a9ca2 : (road.kind === 'dirt' ? 0x7f6b4e : 0x8e8a7c);
-      const shMat = shMats[shColor] || (shMats[shColor] = new THREE.MeshStandardMaterial({ color: shColor, roughness: 1 }));
+      const shColor = street ? 0x96958f : (road.kind === 'dirt' ? 0x6f6a42 : 0x857d6c);
+      const shMat = shMats[shColor] || (shMats[shColor] = addDetail(new THREE.MeshStandardMaterial({ color: shColor, roughness: 1 }), street ? { mix: [0, 0.4, 0.6], scale: 0.42, amount: 0.6 } : { mix: [0.25, 0.75, 0], scale: 0.3, amount: 0.95 }));
       const yOuter = street ? yo + 0.14 : yo - 0.1, yInner = street ? yo + 0.14 : yo;
       const sideOk = (key) => (li) => !W.samples[road.i0 + (li % road.n)][key];
       for (const [a, b] of runs(road, sideOk('noL'))) {
@@ -317,10 +318,10 @@ export class Horizon {
   _buildStatic() {
     const W = this.world;
     // Far ground: a coarse mesh of the natural terrain so nothing beyond the chunk radius shows the void.
-    const far = new THREE.PlaneGeometry(WORLD_HALF * 3, WORLD_HALF * 3, 72, 72);
+    const far = new THREE.PlaneGeometry(WORLD_HALF * 3, WORLD_HALF * 3, 96, 96);
     far.rotateX(-Math.PI / 2);
     const fp = far.attributes.position, fc = new Float32Array(fp.count * 3);
-    const col = new THREE.Color();
+    const col = new THREE.Color(), cover = [0, 0, 0, 0], covers = [];
     for (let i = 0; i < fp.count; i++) {
       const x = fp.getX(i), z = fp.getZ(i);
       // Roads are smoothed and grade-limited, so they can sit well below the natural ground;
@@ -329,21 +330,28 @@ export class Horizon {
       const near = W.nearestGlobal(x, z, 5);
       if (near.idx >= 0) h = Math.min(h, W.samples[near.idx].p.y);
       fp.setY(i, h - 4);
-      groundColor(W, x, z, fp.getY(i), col);
+      groundColor(W, x, z, fp.getY(i), col, cover);
+      covers.push(cover[0], cover[1], cover[2], cover[3]);
       fc.set([col.r, col.g, col.b], i * 3);
     }
     far.setAttribute('color', new THREE.BufferAttribute(fc, 3));
     far.computeVertexNormals();
-    this.scene.add(new THREE.Mesh(far, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 })));
+    addGroundAttributes(far, () => ({ s: 0, dist: 1e4 }), (x, z, i, out) => { for (let k = 0; k < 4; k++) out[k] = covers[i * 4 + k]; });
+    this.scene.add(new THREE.Mesh(far, groundMaterial({ rock: 0x8a8580 })));
 
-    // The sea, all the way round the island to the horizon
-    const sea = new THREE.Mesh(new THREE.PlaneGeometry(24000, 24000), new THREE.MeshStandardMaterial({ color: 0x2277cc, roughness: 0.2, metalness: 0.35, transparent: true, opacity: 0.9 }));
-    sea.rotation.x = -Math.PI / 2;
-    sea.position.set(0, SEA_LEVEL, 0);
+    // The sea, all the way round the island to the horizon, from where the land dips under it
+    const coast = coastline(1440).map(([x, z]) => {
+      const r = Math.hypot(x, z), c = x / r, s = z / r;
+      let lo = r - 215, hi = r + 135;
+      for (let k = 0; k < 9; k++) { const m = (lo + hi) / 2; if (W.baseHeight(c * m, s * m) > SEA_LEVEL) lo = m; else hi = m; }
+      return [c * hi, s * hi];
+    });
+    const sea = seaMesh(coast, SEA_LEVEL, { deep: 0x0c4058, shallow: 0x2a9896 });
+    this.seaTime = sea.userData.time;
     this.scene.add(sea);
 
-    // Shared terrain material: flat region colours, with light bands across each road near it
-    this.terrainMat = bandMaterial(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), { near: 70, far: 110, lift: 0.7 });
+    // Shared terrain material (ground.js): region colours with grain, patches and bare rock
+    this.terrainMat = groundMaterial({ rock: 0x8a8580 });
   }
 
   // ------------------------------------------------------------ Props (markers, gantries, boards)
@@ -532,7 +540,7 @@ export class Horizon {
     const pos = geo.attributes.position;
     const n = pos.count;
     const colors = new Float32Array(n * 3), normals = new Float32Array(n * 3);
-    const col = new THREE.Color();
+    const col = new THREE.Color(), cover = [0, 0, 0, 0], covers = new Float32Array(n * 4);
     const d = 3;
     for (let i = 0; i < n; i++) {
       if (i % (SEG + 1) === 0) yield;   // a row at a time
@@ -544,15 +552,16 @@ export class Horizon {
       const nx = -hx / (2 * d), nz = -hz / (2 * d);
       const l = Math.hypot(nx, 1, nz);
       normals[i * 3] = nx / l; normals[i * 3 + 1] = 1 / l; normals[i * 3 + 2] = nz / l;
-      groundColor(W, x, z, h, col);
+      groundColor(W, x, z, h, col, cover);
+      covers.set(cover, i * 4);
       colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
-    addBandAttributes(geo, (x, z) => {
+    addGroundAttributes(geo, (x, z) => {
       const nr = W.nearestGlobal(x, z, 3);   // 40 m cells: reaches past the 110 m fade
       return nr.idx < 0 ? { s: 0, dist: 1e4 } : { s: W.samples[nr.idx].li * 2, dist: nr.dist };
-    }, x0, z0);
+    }, (x, z, i, out) => { for (let k = 0; k < 4; k++) out[k] = covers[i * 4 + k]; }, x0, z0);
     yield;
     const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.position.set(x0, 0, z0);
@@ -588,7 +597,18 @@ export class Horizon {
       yield;
       const under = spot(Math.round(Math.max(6, density * CHUNK * CHUNK * 0.6) * q), 3.5, [0.7, 0.9]);
       yield;
-      const veg = yield* vegetationSteps([[biome, trees, 'trees'], [biome, under, 'under']], this.highQ);   // one draw call per chunk
+      const grass = [];
+      if (this.highQ && hasGrass(biome)) {      // tufts along the verges, thinning out away from the road
+        for (let t = 0; t < 900 && grass.length < 260; t++) {
+          const x = x0 + (rand() - 0.5) * CHUNK, z = z0 + (rand() - 0.5) * CHUNK, near = W.nearestGlobal(x, z, 1);
+          if (near.idx < 0) continue;
+          const off = near.dist - W.samples[near.idx].hw;
+          if (off < 3.2 || off > 4 + rand() * 26 || coastDist(x, z) < 60) continue;
+          grass.push([x, z, 0.8 + rand() * 0.8, rand() * 6.283, W.terrainHeight(x, z)]);
+        }
+        yield;
+      }
+      const veg = yield* vegetationSteps([[biome, trees, 'trees'], [biome, under, 'under'], [biome, grass, 'grass']], this.highQ);   // one draw call per chunk
       if (veg) group.add(veg);
       yield;
     }
@@ -709,6 +729,7 @@ export class Horizon {
     if (this.paused || this.suspended) return;
     dt = Math.min(dt, MAX_FRAME);
     this.time += dt;
+    this.seaTime.value = wind.value = this.time;
     const car = this.car;
     const p = this.profile;
     const ctl = getControl(p.settings.p1Control);
@@ -1184,57 +1205,34 @@ function disposeGroup(root, all = false) {
 
 /** Ground colour at a point from the region blend, height (snow) and a little noise. */
 const C = {
-  grass: new THREE.Color(0x4f8f3c), grassAlt: new THREE.Color(0x3f7530), forest: new THREE.Color(0x2f6a2a), desert: new THREE.Color(0xd4ab6e), desertAlt: new THREE.Color(0xb8865a),
-  rock: new THREE.Color(0x8d9196), snow: new THREE.Color(0xf0f4f8), city: new THREE.Color(0x707379), sand: new THREE.Color(0xe6d6a6), seabed: new THREE.Color(0x3b6f7a), coast: new THREE.Color(0x5f9a4a),
+  grass: new THREE.Color(0x5b7d36), grassAlt: new THREE.Color(0x4b6d2d), forest: new THREE.Color(0x40602a), desert: new THREE.Color(0xc99f67), desertAlt: new THREE.Color(0xb27f50),
+  rock: new THREE.Color(0x85827c), snow: new THREE.Color(0xe6ecf3), city: new THREE.Color(0x7b7a76), sand: new THREE.Color(0xd3c096), seabed: new THREE.Color(0x4b6b62), coast: new THREE.Color(0x6a8740), scree: new THREE.Color(0x6e7452),
 };
 const tmpC = new THREE.Color();
-function groundColor(W, x, z, h, out) {
+/** Ground colour at a point and, in `cover`, the shares of [grass, sand, rock, snow] for the ground shader. */
+function groundColor(W, x, z, h, out, cover) {
   const w = W.regionWeights(x, z);
-  const n = fbm(x, z, 60, 2, 21) * 0.5 + 0.5;
-  out.setRGB(0, 0, 0);
+  const n = fbm(x, z, 60, 2, 21) * 0.5 + 0.5, snow = smoothstep(150, 200, h + (n - 0.5) * 50);
+  const alp = tmpC.copy(C.scree).lerp(C.rock, smoothstep(40, 130, h + (n - 0.5) * 60)).lerp(C.snow, snow), green = 1 - smoothstep(40, 130, h);
+  out.setRGB(alp.r * w.alpine, alp.g * w.alpine, alp.b * w.alpine);
   const add = (c, k) => { if (k > 0.001) out.add(tmpC.copy(c).multiplyScalar(k)); };
   add(tmpC.copy(C.grass).lerp(C.grassAlt, n), w.grass);
   add(C.forest, w.forest);
   add(tmpC.copy(C.desert).lerp(C.desertAlt, n), w.desert);
-  add(tmpC.copy(C.rock).lerp(C.snow, smoothstep(150, 200, h)), w.alpine);
   add(C.city, w.city);
   add(C.coast, w.coast);
+  cover[0] = w.grass + w.forest + w.coast + w.alpine * green * (1 - snow); cover[1] = w.desert;
+  cover[2] = w.city + w.alpine * (1 - green) * (1 - snow); cover[3] = w.alpine * snow;
   // beaches all round the island (rocky under the mountains), sea bed beyond
   const cd = coastDist(x, z);
   const beach = 1 - smoothstep(25, 120, cd);
-  if (beach > 0) out.lerp(tmpC.copy(C.sand).lerp(C.rock, w.alpine * 0.85), beach);
+  if (beach > 0) {
+    out.lerp(tmpC.copy(C.sand).lerp(C.rock, w.alpine * 0.85), beach);
+    for (let k = 0; k < 4; k++) cover[k] *= 1 - beach;
+    cover[1] += beach * (1 - w.alpine * 0.85); cover[2] += beach * w.alpine * 0.85;
+  }
   if (cd < 0) out.lerp(C.seabed, smoothstep(0, -120, cd));
   out.multiplyScalar(0.92 + n * 0.16);
-}
-
-function makeWorldRoadTexture(kind, width) {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 256;
-  const ctx = c.getContext('2d');
-  const base = new THREE.Color(ROAD_COLORS[kind] || 0x3a3a40);
-  ctx.fillStyle = `rgb(${base.r * 255 | 0},${base.g * 255 | 0},${base.b * 255 | 0})`;
-  ctx.fillRect(0, 0, 256, 256);
-  const img = ctx.getImageData(0, 0, 256, 256);
-  for (let i = 0; i < img.data.length; i += 4) { const n = (Math.random() - 0.5) * (kind === 'dirt' ? 40 : 6); img.data[i] += n; img.data[i + 1] += n; img.data[i + 2] += n; }
-  ctx.putImageData(img, 0, 0);
-  if (kind !== 'dirt' && kind !== 'pad') {
-    // bold markings: solid edge lines; highways and main roads have four lanes (solid yellow
-    // centre, dashed white dividers), streets and lanes two (dashed white centre)
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.fillRect(5, 0, 6, 256); ctx.fillRect(245, 0, 6, 256);
-    if (kind === 'highway' || kind === 'road') {
-      ctx.fillStyle = 'rgba(255,205,40,0.95)'; ctx.fillRect(125, 0, 6, 256);
-      ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(65, 0, 5, 96); ctx.fillRect(186, 0, 5, 96);
-    } else {
-      ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(125, 0, 6, 96);
-    }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapT = THREE.RepeatWrapping; tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 8;
-  tex.userData.shared = true;
-  return tex;
 }
 
 function textTexture(text, bg, fg, w = 1024, h = 128, font = 'italic 900 64px Arial') {

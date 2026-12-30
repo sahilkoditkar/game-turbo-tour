@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { addVegetation } from './nature.js';
+import { addVegetation, hasGrass } from './nature.js';
 import { mergeByMaterial } from './carkit.js';
-import { addBandAttributes, bandMaterial, bandColors, loopCycle } from './bands.js';
+import { addGroundAttributes, groundMaterial, loopCycle, COVER } from './ground.js';
+import { bayMesh } from './water.js';
 
 // Deterministic pseudo-random so the scenery is the same every time.
 function mulberry32(a) {
@@ -22,40 +23,55 @@ export function buildScenery(track, quality = 'high') {
   const cx = (b.minX + b.maxX) / 2, cz = (b.minZ + b.maxZ) / 2;
   const extent = Math.max(b.maxX - b.minX, b.maxZ - b.minZ);
 
-  // Terrain: a height-mapped ground that hugs the road and rolls away from it, in flat
-  // colour with light and dark bands across the track near the road (see bands.js)
+  // Terrain: a height-mapped ground that hugs the road and rolls away from it. Its grain,
+  // patches and bare rock are drawn by the ground shader (ground.js)
   const terrainSize = extent + 1100;
   const cellsN = Math.min(highQ ? 420 : 300, Math.round(terrainSize / (highQ ? 9 : 14)));
   const terrainGeo = new THREE.PlaneGeometry(terrainSize, terrainSize, cellsN, cellsN);
   terrainGeo.rotateX(-Math.PI / 2);
-  const tp = terrainGeo.attributes.position;
-  for (let i = 0; i < tp.count; i++) {
-    const x = tp.getX(i) + cx, z = tp.getZ(i) + cz;
-    tp.setY(i, track.terrainHeight(x, z));
-  }
+  const hAt = (x, z) => track.terrainHeight(x, z);
+  const tp = terrainGeo.attributes.position, tint = new Float32Array(tp.count * 3);
+  const colA = new THREE.Color(th.ground), colB = new THREE.Color(th.groundAlt), sand = new THREE.Color(0xcdb98a), col = new THREE.Color();
+  const cycle = track.open ? 48 : loopCycle(track.length), kind = COVER[{ desert: 'sand', alpine: 'snow', city: 'rock' }[track.def.theme] || 'grass'];
+  for (let i = 0; i < tp.count; i++) tp.setY(i, hAt(tp.getX(i) + cx, tp.getZ(i) + cz));
   terrainGeo.computeVertexNormals();
-  const cycle = track.open ? 48 : loopCycle(track.length);
-  addBandAttributes(terrainGeo, (x, z) => { const n = track.nearestGlobal(x, z); return { s: n.idx * track.spacing, dist: n.dist, cycle }; }, cx, cz);
-  const terrain = new THREE.Mesh(terrainGeo, bandMaterial(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0 }), { colors: bandColors(th.ground) }));
+  const NM = terrainGeo.attributes.normal;
+  addGroundAttributes(terrainGeo, (x, z) => { const n = track.nearestGlobal(x, z); return { s: n.idx * track.spacing, dist: n.dist, cycle }; }, (x, z, i, out) => {
+    col.copy(colA).lerp(colB, 0.5 + 0.5 * Math.sin(x * 0.013 + Math.sin(z * 0.009) * 2) * Math.cos(z * 0.011 - 0.7));
+    for (let k = 0; k < 4; k++) out[k] = kind[k];
+    if (th.water !== null) {        // down to the beach
+      const wet = Math.min(1, Math.max(0, (tp.getY(i) - track.seaLevel - 5) / -4)) * (z > b.maxZ + 40 ? 1 : 0);
+      col.lerp(sand, wet); out[0] = 1 - wet; out[1] = wet;
+      if (wet > 0) NM.setXYZ(i, NM.getX(i) * (1 - wet), 1 - (1 - NM.getY(i)) * (1 - wet), NM.getZ(i) * (1 - wet));
+    }
+    tint[i * 3] = col.r; tint[i * 3 + 1] = col.g; tint[i * 3 + 2] = col.b;
+  }, cx, cz);
+  terrainGeo.setAttribute('color', new THREE.BufferAttribute(tint, 3));
+  const groundMat = groundMaterial({ rock: { desert: 0xa86f45, alpine: 0x6c6f74, city: 0x34353c }[track.def.theme] ?? 0x827c70 });
+  const terrain = new THREE.Mesh(terrainGeo, groundMat);
   terrain.position.set(cx, 0, cz);
   terrain.receiveShadow = true;
   g.add(terrain);
   // Far ground so the horizon never shows the void
-  const far = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshStandardMaterial({ color: th.ground, roughness: 1 }));
-  far.rotation.x = -Math.PI / 2;
+  const farGeo = new THREE.PlaneGeometry(9000, 9000, 8, 8);
+  farGeo.rotateX(-Math.PI / 2);
+  addGroundAttributes(farGeo, () => ({ s: 0, dist: 1e4 }), (x, z, i, out) => { for (let k = 0; k < 4; k++) out[k] = kind[k]; });
+  farGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(farGeo.attributes.position.count * 3).map((_, i) => [colA.r, colA.g, colA.b][i % 3]), 3));
+  const far = new THREE.Mesh(farGeo, groundMat);
   far.position.set(cx, Math.min(0, track.minHeight) - (th.hills || 8) - 6, cz);
   g.add(far);
-  const hAt = (x, z) => track.terrainHeight(x, z);
 
-  // Water for coastal
+  // The sea of a coastal circuit, from where the land dips under it
   if (th.water !== null) {
-    const water = new THREE.Mesh(
-      new THREE.PlaneGeometry(3000, 1400),
-      new THREE.MeshStandardMaterial({ color: th.water, roughness: 0.15, metalness: 0.4, transparent: true, opacity: 0.92 })
-    );
-    water.rotation.x = -Math.PI / 2;
-    water.position.set(cx, track.seaLevel, b.maxZ + 780);
-    g.add(water);
+    const shore = [];
+    for (let x = -9000; x <= 9000; x += Math.abs(x) < 1600 ? 20 : 400) {
+      let lo = track.coastZ, hi = track.coastZ + 95;
+      for (let k = 0; k < 9; k++) { const m = (lo + hi) / 2; if (hAt(cx + x, m) > track.seaLevel) lo = m; else hi = m; }
+      shore.push([cx + x, hi]);
+    }
+    const sea = bayMesh(shore, track.seaLevel, { deep: th.water, shallow: 0x2c9a9b });
+    g.add(sea);
+    g.userData.sea = sea.userData.time;
   }
 
   const farFromTrack = (x, z, margin) => track.nearestGlobal(x, z).dist > margin;
@@ -96,6 +112,19 @@ export function buildScenery(track, quality = 'high') {
     }
     addVegetation(g, th.biome, positions.concat(roadside), highQ, 'trees');
     addVegetation(g, th.biome, under, highQ, 'under');
+    if (highQ && hasGrass(th.biome)) {      // tufts of grass behind the barriers
+      const grass = [];
+      for (let i = 0; i < track.count; i += 1) {
+        const s = track.samples[i];
+        for (const sd of [-1, 1]) {
+          if (rand() < 0.35) continue;
+          const off = s.wall + 1 + rand() * rand() * 16, x = s.p.x + s.n.x * sd * off, z = s.p.z + s.n.z * sd * off;
+          if (!ok(x, z, track.wallOffset + 0.9)) continue;
+          grass.push([x, z, 0.8 + rand() * 0.8, rand() * 6.283, hAt(x, z)]);
+        }
+      }
+      addVegetation(g, th.biome, grass, false, 'grass');
+    }
   }
 
   // Buildings for city theme
