@@ -5,6 +5,17 @@ export const SCHEMES = {
   arrows: { name: 'Arrow keys', up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], hb: ['ShiftRight', 'ControlRight', 'Slash'], reset: ['Period'] },
 };
 
+/** What each action is called, in the order Settings lists them. */
+export const ACTIONS = [['up', 'Accelerate'], ['down', 'Brake / reverse'], ['left', 'Steer left'], ['right', 'Steer right'], ['hb', 'Drift (handbrake)'], ['reset', 'Back to the road']];
+/** Keys the game itself uses, which can't be given to a driver. */
+export const RESERVED_KEYS = { Escape: 'pause', Enter: 'start an event', NumpadEnter: 'start an event', KeyE: 'start an event', KeyM: 'the map', Tab: 'the map', KeyC: 'the camera' };
+
+const KEY_NAMES = { ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Space: 'Space', ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt', AltRight: 'R-Alt', Period: '.', Comma: ',', Slash: '/', Backslash: '\\', Semicolon: ';', Quote: "'", BracketLeft: '[', BracketRight: ']', Minus: '-', Equal: '=', Backquote: '`', Backspace: 'Backspace', CapsLock: 'Caps' };
+/** A key code as it is printed on the key: 'KeyW' → 'W'. */
+export function keyLabel(code) {
+  return KEY_NAMES[code] || code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ');
+}
+
 /** Touch-control preferences (saved in profile.settings.touch). */
 export const TOUCH_DEFAULTS = {
   steer: 'drag',   // layout: 'drag' (slide to steer), 'wheel' (steering wheel), 'tilt' (gyro) or 'thumbs' (two thumbs + gear lever)
@@ -65,7 +76,7 @@ export function connectedPads() {
 
 /** All selectable controls right now (keyboard, touch, one entry per connected gamepad). */
 export function listControls() {
-  const pads = connectedPads().map(p => ({ id: `pad${p.index}`, name: `🎮 ${p.name}`, sub: `#${p.index + 1}`, scheme: 'none', pad: p.index, keys: 'Stick · RT/LT · B' }));
+  const pads = connectedPads().map(p => ({ id: `pad${p.index}`, name: p.name, sub: `Pad ${p.index + 1}`, scheme: 'none', pad: p.index, keys: 'Stick · RT/LT · B' }));
   return [...BASE_CONTROLS.slice(0, 2), ...pads, BASE_CONTROLS[2]];
 }
 
@@ -80,18 +91,22 @@ export class Input {
   constructor() {
     this.keys = new Set();
     this.pressed = new Set();
+    this.setKeys({});
     window.addEventListener('keydown', (e) => {
-      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+      const t = e.target;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT')) return;
       if (!this.keys.has(e.code)) this.pressed.add(e.code);
       this.keys.add(e.code);
-      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+      // no scrolling while driving; on a focused button Space must still press it
+      const onControl = t && t.closest && t.closest('button, a, summary');
+      if (!onControl && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab'].includes(e.code) && !(e.code === 'Tab' && this.menuOpen && this.menuOpen())) e.preventDefault();
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
     this.padPressed = new Map();
     const announce = () => window.dispatchEvent(new CustomEvent('controls-changed', { detail: connectedPads() }));
-    window.addEventListener('gamepadconnected', (e) => { console.info('[gamepad] connected:', e.gamepad && e.gamepad.id, 'index', e.gamepad && e.gamepad.index); announce(); });
-    window.addEventListener('gamepaddisconnected', (e) => { console.info('[gamepad] disconnected:', e.gamepad && e.gamepad.id); announce(); });
+    window.addEventListener('gamepadconnected', (e) => { announce(); });
+    window.addEventListener('gamepaddisconnected', (e) => { announce(); });
     // Some browsers only surface a pad after its first button press; poll lightly as a fallback.
     this._padSig = '';
     setInterval(() => {
@@ -103,6 +118,16 @@ export class Input {
     this._buildTouch();
   }
 
+  /** Use the player's own keys: { wasd: { up: 'KeyI' }, arrows: { ... } }; actions left out keep their defaults. */
+  setKeys(custom) {
+    this.schemes = {};
+    for (const [id, def] of Object.entries(SCHEMES)) {
+      const s = this.schemes[id] = { ...def }, mine = (custom && custom[id]) || {};
+      for (const [action] of ACTIONS) if (mine[action]) s[action] = [mine[action]];
+      s.keys = { up: s.up, down: s.down, left: s.left, right: s.right, hb: s.hb, reset: s.reset };
+    }
+  }
+
   /** Call once per frame after consuming. */
   endFrame() { this.pressed.clear(); this.touch.reset = false; this.touch.pause = false; }
 
@@ -111,13 +136,15 @@ export class Input {
   anyDown(codes) { return codes.some(c => this.keys.has(c)); }
 
   gamepad(i) {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    return pads && pads[i] ? pads[i] : null;
+    try {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      return pads && pads[i] ? pads[i] : null;
+    } catch (e) { return null; }     // refused in an embedded page without the gamepad permission
   }
 
   /** Read a player's controls. Touch controls are merged into player 0. */
   read(schemeId, padIndex, playerIndex = 0) {
-    const s = SCHEMES[schemeId] || null;
+    const s = this.schemes[schemeId] || null;
     const out = { throttle: 0, brake: 0, steer: 0, handbrake: false, reset: false, pause: false };
     if (s) {
       if (this.anyDown(s.up)) out.throttle = 1;

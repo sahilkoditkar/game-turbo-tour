@@ -2,17 +2,19 @@
 // player-following shadow camera, a cheap procedural environment map, and the
 // third-person chase camera.
 import * as THREE from 'three';
+import { TIERS } from './quality.js';
 
 const clamp = THREE.MathUtils.clamp;
 const SUN_DIR = new THREE.Vector3(120, 180, 80);
 
 /** Hemisphere + directional sun. Returns the sun (its target is added to the scene too). */
-export function buildSun(scene, th, castShadow, size = 90) {
+export function buildSun(scene, th, castShadow, size = 90, quality = 'high') {
   scene.add(new THREE.HemisphereLight(th.sky, th.ground, th.ambient * 2.4));
   const sun = new THREE.DirectionalLight(th.night ? 0x9fb0ff : 0xfff4e0, th.sun * 3.0);
   sun.position.copy(SUN_DIR);
   sun.castShadow = castShadow;
-  sun.shadow.mapSize.set(2048, 2048);
+  const res = (TIERS[quality] || TIERS.high).shadow || 1024;
+  sun.shadow.mapSize.set(res, res);
   sun.shadow.camera.near = 10; sun.shadow.camera.far = 600;
   sun.shadow.camera.left = -size; sun.shadow.camera.right = size;
   sun.shadow.camera.top = size; sun.shadow.camera.bottom = -size;
@@ -114,37 +116,51 @@ export function disposeEnvironment(tex) {
   if (tex.userData.renderTarget) tex.userData.renderTarget.dispose(); else tex.dispose();
 }
 
+/** The views the camera button steps through. dist/height in metres at a standstill, + what speed adds. */
+export const VIEWS = [
+  { name: 'Chase', dist: 7.5, distV: 2.5, height: 3.0, heightV: 0.7, look: 6, lookY: 0.9 },
+  { name: 'Far', dist: 11.5, distV: 3.5, height: 4.6, heightV: 1.0, look: 7, lookY: 0.7 },
+  { name: 'Bumper', dist: -2.35, distV: 0, height: 0.85, heightV: 0, look: 14, lookY: 0.8 },
+];
+/** Player's camera preferences, shared by every view: set from Settings. */
+export const cameraPrefs = { view: 0, shake: true, calm: false };
+
 /**
- * Third-person chase camera. Position is rigidly attached to the car; only the
- * heading eases toward the car's heading, and vertical tracking is low-passed so
- * crests and dips don't shake the view. `tmp` is a scratch Vector3.
+ * Chase camera. Position is rigidly attached to the car; only the heading eases toward the
+ * car's heading, and vertical tracking is low-passed so crests and dips don't shake the view.
+ * The bonnet view turns with the car. `cameraPrefs.calm` (reduced motion) keeps the field of
+ * view still and leaves out the shake. `tmp` is a scratch Vector3.
  */
 export function updateChaseCamera(cam, car, dt, tmp) {
-  if (cam.userData.heading === undefined) cam.userData.heading = car.heading;
-  let d = car.heading - cam.userData.heading;
+  const ud = cam.userData, V = VIEWS[cameraPrefs.view] || VIEWS[0], onCar = V.dist < 0;
+  if (ud.heading === undefined) ud.heading = car.heading;
+  let d = car.heading - ud.heading;
   while (d > Math.PI) d -= Math.PI * 2;
   while (d < -Math.PI) d += Math.PI * 2;
-  cam.userData.heading += d * Math.min(1, dt * 6);
-  const h = cam.userData.heading;
-  const speedF = clamp(car.speed / 60, 0, 1);
-  const dist = 7.5 + speedF * 2.5;
-  const height = 3.0 + speedF * 0.7;
+  ud.heading += d * (onCar ? 1 : 1 - Math.exp(-dt * 6.3));
+  const h = ud.heading;
+  const speedF = clamp(car.speed / 60, 0, 1), calm = cameraPrefs.calm;
+  const dist = V.dist + (calm ? 0.5 : speedF) * V.distV;
+  const height = V.height + (calm ? 0.5 : speedF) * V.heightV;
   const fx = Math.sin(h), fz = Math.cos(h);
-  const ky = 1 - Math.exp(-dt * 7);
-  if (cam.userData.y === undefined || dt >= 1) { cam.userData.y = car.pos.y; cam.userData.lookY = car.pos.y; }
-  cam.userData.y += (car.pos.y - cam.userData.y) * ky;
-  cam.userData.lookY += (car.pos.y - cam.userData.lookY) * ky;
-  cam.position.set(car.pos.x - fx * dist, cam.userData.y + height, car.pos.z - fz * dist);
-  if (cam.userData.shake > 0.01) {
-    cam.position.x += (Math.random() - 0.5) * cam.userData.shake;
-    cam.position.y += (Math.random() - 0.5) * cam.userData.shake * 0.6;
-    cam.userData.shake *= Math.exp(-dt * 7);
+  const ky = 1 - Math.exp(-dt * (onCar ? 22 : 7));
+  if (ud.y === undefined || dt >= 1) { ud.y = car.pos.y; ud.lookY = car.pos.y; }
+  ud.y += (car.pos.y - ud.y) * ky;
+  ud.lookY += (car.pos.y - ud.lookY) * ky;
+  cam.position.set(car.pos.x - fx * dist, ud.y + height, car.pos.z - fz * dist);
+  if (ud.shake > 0.01) {
+    if (cameraPrefs.shake && !calm) {
+      const k = onCar ? 0.35 : 1;
+      cam.position.x += (Math.random() - 0.5) * ud.shake * k;
+      cam.position.y += (Math.random() - 0.5) * ud.shake * 0.6 * k;
+    }
+    ud.shake *= Math.exp(-dt * 7);
   }
-  const f = car.forward;
-  const look = tmp.copy(car.pos).addScaledVector(f, 6);
-  look.y = cam.userData.lookY + 0.9;
-  cam.lookAt(look);
-  const fov = 66 + speedF * 14;
+  const sinH = Math.sin(car.heading), cosH = Math.cos(car.heading);
+  const slope = onCar ? -Math.tan(car.pitch || 0) * V.look : 0;     // over a crest the bonnet points where the road goes
+  tmp.set(car.pos.x + sinH * V.look, ud.lookY + V.lookY + slope, car.pos.z + cosH * V.look);
+  cam.lookAt(tmp);
+  const fov = calm ? 70 : 66 + speedF * 14;
   if (Math.abs(cam.fov - fov) > 0.1) { cam.fov += (fov - cam.fov) * Math.min(1, dt * 4); cam.updateProjectionMatrix(); }
 }
 

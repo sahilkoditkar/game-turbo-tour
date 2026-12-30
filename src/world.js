@@ -4,6 +4,7 @@
 // drift effects run unchanged on it. Rendering lives in horizon.js.
 import * as THREE from 'three';
 import { sampleSpline } from './track.js';
+import { SampleGrid } from './grid.js';
 import { THEMES } from './tracks.js';
 import {
   ROADS, REGIONS, EVENTS, TRAPS, DRIFTS, SPEEDZONES, BOARD_COUNT, WORLD_HALF, SEA_LEVEL, CITY, CITY_OUTSKIRTS, CITY_PLAZAS, cityNode, COAST, CHAMPIONSHIPS, GARAGES,
@@ -98,20 +99,45 @@ const ROAD_WIDEN = { highway: 1, road: 1.3, lane: 1.3, street: 1.15, dirt: 1.15 
 function widened(def) { return { ...def, width: +(def.width * (ROAD_WIDEN[def.kind] ?? 1)).toFixed(2) }; }
 
 export class World {
-  constructor() {
+  /**
+   * Build the island. It takes a second or so on a laptop and several on a phone, so
+   * `World.create` runs the same steps with a pause between them for a progress bar.
+   */
+  constructor(steps = null) {
     // A daytime theme for the shared systems (fx, lights). Ground colours per region are in horizon.js.
     this.theme = { ...THEMES.grass, name: 'horizon' };
     this.open = false;
     this.spacing = SPACING;
     this.half = WORLD_HALF;
+    const build = this._build();
+    if (steps) steps.push(build); else while (!build.next().done);
+  }
+
+  /** The build as a generator: yields a short label before each step. */
+  *_build() {
+    yield 'Laying out the roads';
     this._buildRoads();
     this._buildGrid();
+    yield 'Joining the junctions';
     this._reconcileJunctions();
+    yield 'Paving';
     this._finishSamples();
     this._buildGraph();
+    yield 'Building the city';
     this._buildCity();
+    yield 'Placing events';
     this._placeItems();
+    yield 'Planting villages and farms';
     this._placeProps();
+  }
+
+  /** The same world, built with `tick(label, fraction)` awaited between steps. */
+  static async create(tick) {
+    const steps = [], w = new World(steps);
+    const N = 6;
+    let i = 0;
+    for (const label of steps[0]) await tick(label, i++ / N);
+    return w;
   }
 
   // ------------------------------------------------------------ Regions & terrain
@@ -280,13 +306,7 @@ export class World {
 
   _buildGrid() {
     this.cell = 40;
-    this.grid = new Map();
-    this.samples.forEach((s, i) => {
-      const key = `${Math.floor(s.p.x / this.cell)},${Math.floor(s.p.z / this.cell)}`;
-      let list = this.grid.get(key);
-      if (!list) { list = []; this.grid.set(key, list); }
-      list.push(i);
-    });
+    this.grid = new SampleGrid(this.samples, this.cell);
   }
 
   /** Where roads cross, pull both to a shared height so there is no step. */
@@ -298,9 +318,7 @@ export class World {
       const s = this.samples[i];
       const cx = Math.floor(s.p.x / this.cell), cz = Math.floor(s.p.z / this.cell);
       for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
-        const list = this.grid.get(`${cx + dx},${cz + dz}`);
-        if (!list) continue;
-        for (const j of list) {
+        for (const j of this.grid.list(cx + dx, cz + dz)) {
           const o = this.samples[j];
           if (o.road <= s.road) continue;
           // plan distance only: the heights have not been matched yet, so a road coming
@@ -616,25 +634,8 @@ export class World {
   sample(i) { return this.samples[this.wrap(i)]; }
 
   // ------------------------------------------------------------ Queries
-  /** Nearest sample to any world point using the grid. */
-  nearestGlobal(x, z, maxRing = 4) {
-    const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell);
-    let best = -1, bestD = Infinity;
-    for (let ring = 0; ring <= maxRing; ring++) {
-      for (let dx = -ring; dx <= ring; dx++) for (let dz = -ring; dz <= ring; dz++) {
-        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-        const list = this.grid.get(`${cx + dx},${cz + dz}`);
-        if (!list) continue;
-        for (const i of list) {
-          const s = this.samples[i];
-          const d = (s.p.x - x) * (s.p.x - x) + (s.p.z - z) * (s.p.z - z);
-          if (d < bestD) { bestD = d; best = i; }
-        }
-      }
-      if (best >= 0 && Math.sqrt(bestD) < ring * this.cell) break;
-    }
-    return { idx: best, dist: best >= 0 ? Math.sqrt(bestD) : Infinity };
-  }
+  /** Nearest road sample to any world point: { idx, dist } (idx -1 when none within maxRing 40 m cells). */
+  nearestGlobal(x, z, maxRing = 4) { return this.grid.nearest(x, z, maxRing); }
 
   /**
    * Track-compatible nearest sample. Sticky: while the car is still within the

@@ -278,6 +278,14 @@ export function addVegetation(g, biome, positions, highQ, layer = 'trees') {
  * the open world's terrain chunks, where instancing per species meant a few hundred calls.
  */
 export function vegetationMesh(parts, highQ) {
+  const it = vegetationSteps(parts, highQ);
+  let r = it.next();
+  while (!r.done) r = it.next();
+  return r.value;
+}
+
+/** vegetationMesh as a generator that pauses every few thousand vertices, for streaming within a time budget. */
+export function* vegetationSteps(parts, highQ) {
   const items = [];
   for (const [biomeIn, positions, layer] of parts) {
     const biome = KIND_BIOME[biomeIn] || biomeIn;
@@ -293,8 +301,9 @@ export function vegetationMesh(parts, highQ) {
   const pos = new Float32Array(n * 3), nor = new Int8Array(n * 4), col = new Uint8Array(n * 4);
   const m = new THREE.Matrix4(), nm = new THREE.Matrix3(), q = new THREE.Quaternion(), v = new THREE.Vector3(), sc3 = new THREE.Vector3();
   const up = new THREE.Vector3(0, 1, 0);
-  let o = 0;
+  let o = 0, pause = 2500;
   for (const [g, [x, z, sc, rot, y = 0], layer] of items) {
+    if (o > pause) { pause = o + 2500; yield; }
     q.setFromAxisAngle(up, rot);
     const squash = layer === 'under' ? 0.8 + hash(x, z, 9) * 0.5 : 1;
     m.compose(v.set(x, y - 0.25 * sc, z), q, sc3.set(sc, sc * squash, sc));

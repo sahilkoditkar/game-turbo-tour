@@ -1,5 +1,6 @@
 // Free Roam map: a shaded terrain layer (shared with the HUD radar), marker icons,
 // and the full-screen pan/zoom map screen with GPS waypoints and fast travel.
+import { esc } from './dom.js';
 import { fbm, smoothstep, mulberry32, coastDist, coastline, coastPointAt } from './world.js';
 import { WORLD_HALF, REGIONS, CITY, COAST } from './worlddef.js';
 import { PROP_MAP_COLORS } from './props.js';
@@ -293,6 +294,22 @@ export function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
   ctx.restore();
 }
 
+const stamps = new Map();
+/** drawMarkerIcon from a small cached picture: the radar draws the same few icons every frame, and their soft shadows are slow. */
+export function stampMarker(ctx, x, y, m, state, r, dpr) {
+  const cat = m.kind === 'board' ? 'board' : markerCategory(m);
+  const key = `${cat}|${r}|${dpr}|${state.done ? 1 : 0}${state.locked ? 1 : 0}`;
+  const size = Math.ceil(r * 4);
+  let c = stamps.get(key);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = c.height = Math.ceil(size * dpr);
+    const k = c.getContext('2d'); k.scale(dpr, dpr);
+    drawMarkerIcon(k, size / 2, size / 2, m, state, r);
+    stamps.set(key, c);
+  }
+  ctx.drawImage(c, x - size / 2, y - size / 2, size, size);
+}
+
 /** A map pin whose point sits at (x, y). */
 export function drawPin(ctx, x, y, r, color) {
   ctx.save();
@@ -392,7 +409,7 @@ export class WorldMap {
         <div class="hzmap-top">
           <div class="hzmap-title"><b>MAP</b><span class="hzmap-where"></span></div>
           <div class="hzmap-stats"><span>LEVEL <b>${sum.level.level}</b></span><span>${sum.xp.toLocaleString()} XP</span><span class="money">${Math.round(sum.money).toLocaleString()} cr</span></div>
-          <button class="small" data-nearest title="Route to the nearest garage (G)">🔧 Nearest garage <kbd>G</kbd></button>
+          <button class="small" data-nearest title="Route to the nearest garage (G)">Nearest garage <kbd>G</kbd></button>
           <button class="small ghost" data-close>${this.fromPause ? '← Back' : 'Close'} <kbd>Esc</kbd></button>
         </div>
         <div class="hzmap-side">
@@ -410,7 +427,7 @@ export class WorldMap {
             </div>
           </details>
         </div>
-        <div class="hzmap-legend">${FILTERS.map(f => `<button class="hzmap-chip${this.filters[f.id] ? ' on' : ''}" data-filter="${f.id}"><canvas width="44" height="44"></canvas>${f.label}</button>`).join('')}</div>
+        <div class="hzmap-legend">${FILTERS.map(f => `<button class="hzmap-chip${this.filters[f.id] ? ' on' : ''}" data-filter="${f.id}" aria-pressed="${this.filters[f.id]}" title="${f.label}"><canvas width="44" height="44"></canvas>${f.label}</button>`).join('')}</div>
         <div class="hzmap-zoom"><button data-zoom="1" title="Zoom in" aria-label="Zoom in"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M10 4v12M4 10h12"/></svg></button><button data-zoom="-1" title="Zoom out" aria-label="Zoom out"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 10h12"/></svg></button><button data-center title="Centre on your car (C)" aria-label="Centre on your car"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="10" cy="10" r="6.5" stroke-width="2"/><circle cx="10" cy="10" r="2.2" fill="currentColor" stroke="none"/></svg></button></div>
         <div class="hzmap-scale"><i></i><span></span></div>
         <div class="hzmap-hints">Drag to pan · Scroll to zoom · Click a marker or road to select · Double-click sets a waypoint · Right-click clears it · <kbd>C</kbd> centre · <kbd>G</kbd> nearest garage · <kbd>M</kbd> close</div>
@@ -506,6 +523,7 @@ export class WorldMap {
       const id = b.dataset.filter;
       this.filters[id] = !this.filters[id];
       b.classList.toggle('on', this.filters[id]);
+      b.setAttribute('aria-pressed', String(this.filters[id]));
       this.app.audio.click();
       this._updateHover();
     }));
@@ -652,7 +670,7 @@ export class WorldMap {
     }
     if (this.hover && pt) {
       const m = this.hover;
-      this.tip.innerHTML = `<b>${m.kind === 'custom' ? 'Waypoint' : m.name}</b><span>${this._kindName(m)}</span>${m.kind !== 'board' && m.kind !== 'custom' ? `<em>${this._discovered(m) ? this.hz.markerBest(m) : 'Undiscovered: drive near it to unlock fast travel'}</em>` : ''}`;
+      this.tip.innerHTML = `<b>${m.kind === 'custom' ? 'Waypoint' : esc(m.name)}</b><span>${esc(this._kindName(m))}</span>${m.kind !== 'board' && m.kind !== 'custom' ? `<em>${this._discovered(m) ? this.hz.markerBest(m) : 'Undiscovered: drive near it to unlock fast travel'}</em>` : ''}`;
       this.tip.classList.remove('hidden');
       const tx = Math.min(this.w - 260, pt.x + 18), ty = Math.max(70, pt.y - 10);
       this.tip.style.transform = `translate(${tx}px, ${ty}px)`;
@@ -686,10 +704,10 @@ export class WorldMap {
     const travel = this._canTravel(m);
     const title = m.kind === 'custom' ? 'Custom waypoint' : m.name;
     const sub = m.kind === 'custom' ? `${m.name} · ${region}` : `${this._kindName(m)} · ${region}`;
-    const extra = m.kind === 'event' ? `${m.track.desc}<br>${m.track.open ? 'Stage' : m.laps + ' laps'} · ${m.ai} rivals`
+    const extra = m.kind === 'event' ? `${esc(m.track.desc)}<br>${m.track.open ? 'Stage' : m.laps + ' laps'} · ${m.ai} rivals`
       : m.kind === 'series' ? (() => { const st = hz.seriesStatus(m.series); return st.next ? `${st.text} · next: ${st.nextName}` : st.text; })() : '';
     box.innerHTML = `
-      <div class="hzmap-sel-head"><canvas width="56" height="56"></canvas><div><h4>${title}</h4><div class="meta">${sub}</div></div></div>
+      <div class="hzmap-sel-head"><canvas width="56" height="56"></canvas><div><h4>${esc(title)}</h4><div class="meta">${esc(sub)}</div></div></div>
       ${extra ? `<div class="meta hzmap-extra" style="margin-top:8px">${extra}</div>` : ''}
       <div class="hzmap-dist">${route ? `<b>${fmt(route.length)}</b> by road` : ''}<span>${fmt(d)} direct</span></div>
       ${m.kind !== 'custom' && m.kind !== 'board' ? `<div class="hzmap-best">${this._discovered(m) ? hz.markerBest(m) || '&nbsp;' : 'Undiscovered'}</div>` : ''}

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { THEMES } from './tracks.js';
+import { SampleGrid } from './grid.js';
 
 const SPACING = 2; // metres between samples along the centreline
 const ROAD_SCALE = 1.4; // track widths in tracks.js are scaled by this: wide arcade roads
@@ -218,33 +219,11 @@ export class Track {
 
   _buildGrid() {
     this.cell = 40;
-    this.grid = new Map();
-    this.samples.forEach((s, i) => {
-      const key = `${Math.floor(s.p.x / this.cell)},${Math.floor(s.p.z / this.cell)}`;
-      if (!this.grid.has(key)) this.grid.set(key, []);
-      this.grid.get(key).push(i);
-    });
+    this.grid = new SampleGrid(this.samples, this.cell);
   }
 
-  /** Nearest sample to any world point using the spatial grid. Returns { idx, dist }. */
-  nearestGlobal(x, z) {
-    const cx = Math.floor(x / this.cell), cz = Math.floor(z / this.cell);
-    let best = -1, bestD = Infinity;
-    for (let ring = 0; ring <= 4; ring++) {
-      for (let dx = -ring; dx <= ring; dx++) for (let dz = -ring; dz <= ring; dz++) {
-        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
-        const list = this.grid.get(`${cx + dx},${cz + dz}`);
-        if (!list) continue;
-        for (const i of list) {
-          const s = this.samples[i];
-          const d = (s.p.x - x) * (s.p.x - x) + (s.p.z - z) * (s.p.z - z);
-          if (d < bestD) { bestD = d; best = i; }
-        }
-      }
-      if (best >= 0 && Math.sqrt(bestD) < ring * this.cell) break;
-    }
-    return { idx: best, dist: best >= 0 ? Math.sqrt(bestD) : Infinity };
-  }
+  /** Nearest sample to any world point: { idx, dist } (idx -1 when none within 160 m). */
+  nearestGlobal(x, z) { return this.grid.nearest(x, z, 4); }
 
   /** Road height under a world position (uses the nearest-sample hint for speed). */
   heightAtPos(pos, idx) {

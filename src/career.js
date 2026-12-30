@@ -1,73 +1,52 @@
-import { CARS, SERIES, UPGRADES, AI_DRIVERS, AI_COLORS, POINTS, RETIRED_CARS, PAINT_COST, upgradeCost, effectiveStats, getCar, getSeries } from './data.js';
+import { CARS, SERIES, UPGRADES, AI_DRIVERS, AI_COLORS, POINTS, PAINT_COST, upgradeCost, effectiveStats, getCar, getSeries } from './data.js';
 import { levelForXp } from './worlddef.js';
+import { defaultProfile, defaultHorizon, sanitizeProfile, PLAYER_KEY } from './save.js';
 
-const KEY = 'turbotour.save.v1';
-const OLD_KEY = 'apexrush.save.v1'; // pre-rename save, migrated once on load
+export { defaultProfile, defaultHorizon };
 
-export function defaultProfile() {
-  return {
-    name: 'You', money: 5000, cars: ['classic'], selected: 'classic', colorIndex: 0, paint: {},
-    upgrades: { classic: { engine: 0, tires: 0, brakes: 0, aero: 0 } },
-    series: {}, stats: { races: 0, wins: 0, podiums: 0, earned: 0 },
-    bestLaps: {},
-    settings: { quality: 'high', volume: 0.7, sound: true, p1Control: 'wasd', p2Control: 'arrows' },
-    horizon: defaultHorizon(),
-  };
+export const KEY = 'turbotour.save.v1';
+const OLD_KEY = 'apexrush.save.v1';      // pre-rename save, migrated once on load
+const BACKUP_KEY = 'turbotour.save.bak'; // the last save that loaded cleanly
+const BAD_KEY = 'turbotour.save.bad';    // a save that would not load, kept so nothing is lost for good
+
+/** 'ok' | 'new' | 'backup' (the save was damaged; the last good one was used) | 'lost' (damaged, no backup) */
+export let loadStatus = 'ok';
+
+function parse(raw) {
+  try { const v = JSON.parse(raw); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch (e) { return null; }
 }
 
-/**
- * Free Roam progress: XP, best ratings per skill marker, collected boards, event results,
- * saved position, and where the player is in the first-drive guide ('new' → 'garage' →
- * 'event' → 'done'; null = not decided yet, see Horizon).
- */
-export function defaultHorizon() {
-  return { xp: 0, traps: {}, drifts: {}, zones: {}, boards: [], events: {}, discovered: [], pos: null, stats: { distance: 0 }, guide: null };
-}
-
-export function loadProfile() {
+export function loadProfile(store = globalThis.localStorage) {
+  loadStatus = 'new';
   try {
-    if (localStorage.getItem(KEY) === null) {
-      const old = localStorage.getItem(OLD_KEY);
-      if (old !== null) localStorage.setItem(KEY, old);
+    if (store.getItem(KEY) === null) {
+      const old = store.getItem(OLD_KEY);
+      if (old !== null) store.setItem(KEY, old);
     }
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return defaultProfile();
-    const p = JSON.parse(raw);
-    const d = defaultProfile();
-    const hz = { ...d.horizon, ...(p.horizon || {}) };
-    hz.stats = { ...d.horizon.stats, ...(hz.stats || {}) };
-    return migrateCars({ ...d, ...p, settings: { ...d.settings, ...(p.settings || {}) }, stats: { ...d.stats, ...(p.stats || {}) }, horizon: hz });
-  } catch (e) { return defaultProfile(); }
+    const raw = store.getItem(KEY);
+    if (raw === null) return defaultProfile();
+    const data = parse(raw);
+    if (data) {
+      loadStatus = 'ok';
+      try { store.setItem(BACKUP_KEY, raw); } catch (e) { /* no room for a backup */ }
+      return sanitizeProfile(data);
+    }
+    try { store.setItem(BAD_KEY, raw.slice(0, 200000)); } catch (e) { /* no room */ }
+    const bak = parse(store.getItem(BACKUP_KEY) || '');
+    loadStatus = bak ? 'backup' : 'lost';
+    return bak ? sanitizeProfile(bak) : defaultProfile();
+  } catch (e) { return defaultProfile(); }   // storage blocked (private window, embedded page)
 }
 
-/**
- * Swap cars that left the roster for their replacements: the replacement takes over the
- * retired car's upgrades and selection; if the save already has it, the retired car's
- * price is refunded instead.
- */
-function migrateCars(p) {
-  const owned = [];
-  for (const id of p.cars || []) {
-    const r = RETIRED_CARS[id];
-    if (!r) { if (!owned.includes(id) && CARS.some(c => c.id === id)) owned.push(id); continue; }
-    if (owned.includes(r.to) || (p.cars || []).includes(r.to)) p.money += r.price;
-    else { owned.push(r.to); if (p.upgrades && p.upgrades[id] && !p.upgrades[r.to]) p.upgrades[r.to] = p.upgrades[id]; }
-    if (p.upgrades) delete p.upgrades[id];
-  }
-  if (!owned.length) owned.push(CARS[0].id);
-  p.cars = owned;
-  if (RETIRED_CARS[p.selected]) p.selected = RETIRED_CARS[p.selected].to;
-  if (!owned.includes(p.selected)) p.selected = owned[0];
-  p.upgrades = p.upgrades || {};
-  for (const id of owned) p.upgrades[id] = p.upgrades[id] || { engine: 0, tires: 0, brakes: 0, aero: 0 };
-  return p;
+/** Write the save. False if the browser refused it (storage blocked or full). */
+export function saveProfile(p, store = globalThis.localStorage) {
+  try { store.setItem(KEY, JSON.stringify(p)); return true; } catch (e) { return false; }
 }
 
-export function saveProfile(p) {
-  try { localStorage.setItem(KEY, JSON.stringify(p)); } catch (e) { /* storage unavailable */ }
+export function resetProfile(store = globalThis.localStorage) {
+  try { store.removeItem(KEY); store.removeItem(BACKUP_KEY); } catch (e) { /* ignore */ }
+  return defaultProfile();
 }
-
-export function resetProfile() { try { localStorage.removeItem(KEY); } catch (e) { /* ignore */ } return defaultProfile(); }
 
 export function seriesState(profile, id) {
   if (!profile.series[id]) profile.series[id] = { event: 0, points: {}, complete: false, finalRank: null, results: [] };
@@ -141,7 +120,7 @@ export function buyCar(profile, carId, paint) {
 /** Standings for a series: [{name, points, isPlayer}] sorted. */
 export function standings(profile, seriesId) {
   const st = seriesState(profile, seriesId);
-  const rows = Object.entries(st.points).map(([name, points]) => ({ name, points, isPlayer: name === profile.name }));
+  const rows = Object.entries(st.points).map(([who, points]) => ({ name: who === PLAYER_KEY ? profile.name : who, points, isPlayer: who === PLAYER_KEY }));
   rows.sort((a, b) => b.points - a.points || a.name.localeCompare(b.name));
   return rows;
 }
@@ -180,8 +159,8 @@ export function applyCareerResult(profile, seriesId, results) {
   let summary = { pointsEarned: 0, money: 0, position: 0, seriesComplete: false, finalRank: null, championBonus: 0, unlocked: null };
   for (const r of results) {
     const pts = POINTS[r.rank - 1] || 0;
-    const name = r.isPlayer ? profile.name : r.name;
-    st.points[name] = (st.points[name] || 0) + pts;
+    const who = r.isPlayer ? PLAYER_KEY : r.name;
+    st.points[who] = (st.points[who] || 0) + pts;
     if (r.isPlayer) {
       summary.pointsEarned = pts;
       summary.position = r.rank;

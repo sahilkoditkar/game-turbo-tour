@@ -1,18 +1,29 @@
 import * as THREE from 'three';
 import { Input, getControl, connectedPads, TOUCH_DEFAULTS } from './input.js';
 import { AudioSystem } from './audio.js';
-import { UI } from './ui.js';
-import { Race } from './race.js';
-import { Horizon } from './horizon.js';
-import { GarageStage } from './garage3d.js';
+import { UI, loadMap } from './ui.js';
+import { MenuNav } from './menunav.js';
+import { Loading, paint } from './loading.js';
 import { disposeCarMesh } from './carmodels.js';
+import { cameraPrefs, VIEWS } from './scenekit.js';
+import { TIERS, LEVELS, guessLevel, gpuName, Governor } from './quality.js';
+import { setUnits, speedUnit } from './format.js';
+import { cleanGhost } from './save.js';
 import { EVENT_PRIZE } from './worlddef.js';
 import { getTrack } from './tracks.js';
 import { getCar, getSeries, PLAYER_COLORS, effectiveStats } from './data.js';
 import {
-  loadProfile, saveProfile, resetProfile, seriesState, seriesField, quickField, playerStats,
+  KEY as SAVE_KEY, loadStatus, loadProfile, saveProfile, resetProfile, seriesState, seriesField, quickField, playerStats,
   applyCareerResult, restartSeries, buyCar, buyUpgrade, recordBestLap, paintOf,
 } from './career.js';
+
+// The driving code (races, the island, the garage) is about two thirds of the game's JavaScript
+// and none of it is needed to show the menu: it is fetched once the menu is up.
+const modules = {
+  race: () => import('./race.js').then((m) => m.Race),
+  horizon: () => Promise.all([import('./horizon.js'), loadMap()]).then(([m]) => m.Horizon),
+  garage: () => import('./garage3d.js').then((m) => m.GarageStage),
+};
 
 // The static About section in index.html is for crawlers and no-JS visitors; with JS running it
 // lives behind the main menu's "About Turbo Tour" button (UI.openAbout).
@@ -34,7 +45,7 @@ function migrateGhosts() {
 }
 migrateGhosts();
 function loadGhost(key) {
-  try { const raw = localStorage.getItem(GHOST_PREFIX + key); return raw ? JSON.parse(raw) : null; } catch (e) { return null; }
+  try { const raw = localStorage.getItem(GHOST_PREFIX + key); return raw ? cleanGhost(JSON.parse(raw)) : null; } catch (e) { return null; }
 }
 function saveGhost(key, data) {
   try {
@@ -45,46 +56,136 @@ function saveGhost(key, data) {
   } catch (e) { return false; }
 }
 
+const MENU_FPS = 30;    // the turntable behind the menus: smooth enough, at half the battery
+
 class App {
-  constructor() {
+  constructor(loading) {
+    this.loading = loading;
     this.canvas = document.getElementById('game');
     this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    // Asking the driver for every shader's log makes the page wait for each compile in turn (over
+    // a second in all): only worth it when looking for a shader bug, with ?debug in the address.
+    this.renderer.debug.checkShaderErrors = /[?&]debug\b/.test(location.search);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.gpu = gpuName(this.renderer.getContext());
 
     this.input = new Input();
     this.audio = new AudioSystem();
     this.profile = loadProfile();
-    this.audio.setVolume(this.profile.settings.volume);
-    this.audio.setEnabled(this.profile.settings.sound);
-    this.input.setTouchPrefs(this.profile.settings.touch);
+    this.governor = new Governor();
+    this.busy = false;             // something is loading: no frames, no second start
+    this.dirty = true;             // draw one frame even though the game is paused
+    this.last = this.lastDraw = performance.now();
+    this.perf = { frames: 0, cpu: 0, at: 0 };
     this._initTouchScreen();
     this.ui = new UI(this);
+    this.nav = new MenuNav(this);
+    this.input.menuOpen = () => !!this.nav.layer();
+    this.applySettings();
     this.race = null;
     this.horizon = null;
     this.raceCtx = null;
     this.lastRaceConfig = null;
     this.paused = false;
-    this.clock = new THREE.Clock();
 
     window.addEventListener('resize', () => this.onResize());
     // First user gesture unlocks audio
     const unlock = () => { this.audio.init(); };
     window.addEventListener('pointerdown', unlock, { once: true });
-    // no engine drone from a background tab or a locked phone
-    document.addEventListener('visibilitychange', () => this.audio.setHidden(document.hidden));
     window.addEventListener('keydown', unlock, { once: true });
+    // Leaving the tab or locking the phone pauses the game (it used to run on) and saves it
+    document.addEventListener('visibilitychange', () => {
+      this.audio.setHidden(document.hidden);
+      if (document.hidden) { this._autoPause(); this._saveNow(); }
+      else this.last = performance.now();
+    });
+    window.addEventListener('pagehide', () => this._saveNow());
+    window.addEventListener('gamepaddisconnected', (e) => {
+      const drivers = this.race ? this.race.players.map((p) => p.pad) : this.horizon ? [this.horizon.padIndex()] : [];
+      if (this.live && (drivers.includes(e.gamepad.index) || /^pad/.test(this.profile.settings.p1Control || ''))) this._autoPause();
+    });
+    window.addEventListener('storage', (e) => {
+      if (e.key === SAVE_KEY && !this._warnedTabs) { this._warnedTabs = true; this.ui.toast('Turbo Tour is open in another tab too. The last one to save wins.', 6000); }
+    });
+    // The graphics driver can drop the page (a sleep, an update, too many tabs)
+    this.canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.renderer.setAnimationLoop(null);
+      this._saveNow();
+      this.ui.crash({ title: 'The graphics card took a break', text: 'The browser lost its connection to the graphics card. Your progress is saved: reload to carry on.' });
+    });
 
     this._buildIdleScene();
     this.ui.mainMenu();
-    document.getElementById('loading').style.opacity = '0';
-    setTimeout(() => document.getElementById('loading').remove(), 450);
-    this.renderer.setAnimationLoop(() => this.frame());
+    if (loadStatus === 'backup') this.ui.toast('Your save was damaged, so the last good one was loaded.', 7000);
+    if (loadStatus === 'lost') this.ui.toast('Your save could not be read. A copy is kept in this browser; you are starting fresh.', 8000);
+    this.loading.hide();
+    this.renderer.setAnimationLoop((now) => this._safeFrame(now));
+    // fetch the driving code while the player reads the menu, so Play starts at once
+    const idle = window.requestIdleCallback || ((f) => setTimeout(f, 400));
+    idle(() => { for (const load of Object.values(modules)) load().catch(() => { /* fetched again when it is needed */ }); });
+  }
+
+  /** The race or the world that is running, if any. */
+  get live() { return this.race || this.horizon; }
+
+  // ------------------------------------------------------------ Settings
+  /** The graphics level to build with: the player's choice, or a guess for this device. */
+  level() {
+    const s = this.profile.settings;
+    if (s.quality !== 'auto') return s.quality;
+    const guess = guessLevel({ gpu: this.gpu, cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, touch: this.input.isTouchDevice, minSide: Math.min(screen.width, screen.height) });
+    // it ran out of resolution to give up last time: a level lower than the guess
+    return LEVELS[Math.max(0, LEVELS.indexOf(guess) - (s.autoDrop || 0))];
+  }
+
+  /** Make everything match the settings. Called at start-up and whenever one changes. */
+  applySettings() {
+    const s = this.profile.settings;
+    this.audio.setVolume(s.volume);
+    this.audio.setEnabled(s.sound);
+    this.input.setTouchPrefs(s.touch);
+    this.input.setKeys(s.keys);
+    setUnits(s.units);
+    for (const el of document.querySelectorAll('.hud .speed small')) el.textContent = speedUnit();
+    const calm = s.motion === 'reduced' || (s.motion === 'auto' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+    cameraPrefs.view = s.camera; cameraPrefs.shake = s.shake; cameraPrefs.calm = calm;
+    const root = document.documentElement;
+    root.style.setProperty('--hud', String(s.hudScale));
+    root.classList.toggle('calm', calm);
+    root.classList.toggle('contrast', s.contrast);
+    if (s.quality !== 'auto') this.governor.reset();
+    this._applyResolution();
+    this.dirty = true;
+  }
+
+  _applyResolution() {
+    const ratio = Math.min(window.devicePixelRatio || 1, TIERS[this.level()].ratio) * this.governor.scale;
+    this.renderer.setPixelRatio(ratio);
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.dirty = true;
+  }
+
+  /** The next camera view (C, or the left bumper). */
+  nextCamera() {
+    const s = this.profile.settings;
+    s.camera = (s.camera + 1) % VIEWS.length;
+    cameraPrefs.view = s.camera;
+    this.save();
+    this.dirty = true;
+    this.ui.toast(`Camera: ${VIEWS[s.camera].name}`, 1200);
+  }
+
+  _autoPause() {
+    if (this.live && !this.busy && !this.paused && !this.ui.mapOpen && !this.ui.worldPanelClose && !(this.race && this.race.state === 'finished')) this.togglePause();
+  }
+
+  _saveNow() {
+    if (this.horizon && !this.race) this.horizon.saveState(); else this.save();
   }
 
   // A showroom with the player's current car, shown behind the menus.
@@ -96,7 +197,7 @@ class App {
     const key = new THREE.SpotLight(0xffffff, 260, 40, 0.42, 0.6, 1.6); key.position.set(2, 11, 4); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); scene.add(key); scene.add(key.target);
     const rim = new THREE.DirectionalLight(0xff5a1f, 2.5); rim.position.set(-6, 3, -6); scene.add(rim);
     const fill = new THREE.DirectionalLight(0x4a7dff, 1.2); fill.position.set(6, 2, -4); scene.add(fill);
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 48), new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 0.35, metalness: 0.5 }));
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 48), new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 0.7, metalness: 0.2, envMapIntensity: 0.35 }));
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.8, 0.12, 48), new THREE.MeshStandardMaterial({ color: 0x1f2230, roughness: 0.3, metalness: 0.6 }));
     disc.position.y = 0.06; disc.receiveShadow = true; scene.add(disc);
@@ -134,10 +235,11 @@ class App {
 
   onResize() {
     const w = window.innerWidth, h = window.innerHeight;
-    this.renderer.setSize(w, h);
+    this._applyResolution();
     if (this.idle) { this.idle.camera.aspect = w / h; this.idle.camera.updateProjectionMatrix(); }
     if (this.race) this.race.resize();
     if (this.horizon) this.horizon.resize();
+    if (this.paused && this.horizon && !this.race) this.horizon.snapCamera?.();
   }
 
   // ------------------------------------------------------------ Phones: landscape + full screen
@@ -199,38 +301,123 @@ class App {
     }
   }
 
-  frame() {
-    const dt = Math.min(this.clock.getDelta(), 0.1);
-    if (this.race || this.horizon) {
+  /** Esc, Start or B: close what is open over the game, or pause / resume it. */
+  escape() {
+    if (this.ui.subBack) this.ui.subBack();
+    else if (this.ui.mapOpen) this.closeMap();
+    else if (this.ui.worldPanelClose) this.ui.worldPanelClose();   // garage / championship screen over the world
+    else this.togglePause();
+  }
+
+  _safeFrame(now) {
+    try { this.frame(now); } catch (err) {
+      // a bug must not leave a frozen picture: stop, save, and say so
+      console.error(err);
+      this.renderer.setAnimationLoop(null);
+      this.save();
+      this.ui.crash({ title: 'Something went wrong', text: 'The game hit an error and stopped. Your progress is saved.', detail: err });
+    }
+  }
+
+  frame(now = performance.now()) {
+    if (this.busy) { this.last = now; return; }
+    const driving = this.live && !this.paused;
+    const cap = driving ? this.profile.settings.fps : MENU_FPS;
+    if (cap && !(this.live && this.paused) && now - this.last < 1000 / cap - 2) return;
+    const real = (now - this.last) / 1000, dt = Math.min(real, 0.1);
+    if (!(real > 0)) return;      // a frame's time stamp can be from before `last` was set
+    this.last = now;
+    const t0 = performance.now();
+    this.nav.poll(now);
+    if (this.live) {
       this._touchGuard();
       let pauseKey = this.input.justPressed('Escape') || this.input.touch.pause;
       for (const pd of connectedPads()) if (this.input.read('none', pd.index, -1).pause) pauseKey = true;
-      if (pauseKey && !this.input.editing && !(this.race && this.race.state === 'finished')) {
-        if (this.ui.mapOpen) this.closeMap();
-        else if (this.ui.worldPanelClose) this.ui.worldPanelClose();   // garage / championship screen over the world
-        else this.togglePause();
-      }
+      if (pauseKey && !this.input.editing && !(this.race && this.race.state === 'finished')) this.escape();
+      if (!this.paused && (this.input.justPressed('KeyC') || this._padView())) this.nextCamera();
+      if (driving && !this.paused) this._watchSpeed(real);     // before drawing: a new size clears the canvas
       if (this.race) {
         if (!this.paused) this.race.update(dt);
-        this.race.render();
+        // a paused or finished-and-covered picture does not change: draw it once
+        if (!this.paused || this.dirty) { this.dirty = false; this.race.render(); }
       } else {
         if (!this.paused) {
           this.horizon.update(dt);
-          if (this.horizon.requestMap) { this.horizon.requestMap = false; this.openMap(); }
+          if (this.horizon && this.horizon.requestMap) { this.horizon.requestMap = false; this.openMap(); }
         }
         if (this.garage3d) { this.garage3d.update(dt); this.garage3d.render(); }   // inside a garage: its room instead of the island
-        else this.horizon.render();
+        else if (this.horizon && !this.busy && (!this.paused || this.dirty)) { this.dirty = false; this.horizon.render(); }
       }
-    } else if (this.idle) {
+    } else if (this.idle && !document.hidden) {
       this.idle.t += dt;
-      this.idle.pivot.rotation.y = this.idle.t * 0.35;
-      // keep the car on the right-hand side, clear of the centred menu panel
+      this.idle.pivot.rotation.y = 0.55 + (cameraPrefs.calm ? 0 : this.idle.t * 0.35);
+      // keep the car on the right-hand side, clear of the menu
       const wide = window.innerWidth > 900;
-      this.idle.camera.position.set(wide ? 5 : 0, 2.6 + Math.sin(this.idle.t * 0.3) * 0.2, 13);
-      this.idle.camera.lookAt(wide ? -6 : 0, 0.5, 0);
+      this.idle.camera.position.set(wide ? 2.4 : 0, 2.1 + Math.sin(this.idle.t * 0.3) * (cameraPrefs.calm ? 0 : 0.2), wide ? 8.4 : 13);
+      this.idle.camera.lookAt(wide ? -1.9 : 0, 0.55, 0);
       this.renderer.render(this.idle.scene, this.idle.camera);
     }
     this.input.endFrame();
+    this._meter(now, performance.now() - t0);
+  }
+
+  /** The left bumper changes camera, once per press. */
+  _padView() {
+    let hit = false;
+    for (const { index } of connectedPads()) {
+      const gp = this.input.gamepad(index), down = !!(gp && gp.buttons[4] && gp.buttons[4].pressed), k = `${index}:view`;
+      if (down && !this.input.padPressed.get(k)) hit = true;
+      this.input.padPressed.set(k, down);
+    }
+    return hit;
+  }
+
+  /** On Auto, give up or win back resolution to hold the frame rate. */
+  _watchSpeed(dt) {
+    const s = this.profile.settings;
+    if (s.quality !== 'auto') return;
+    const scale = this.governor.frame(dt, 1 / (s.fps || 60));
+    if (scale === null) return;
+    this._applyResolution();
+    // still slow with nothing left to give: start a level lower next time
+    if (scale <= this.governor.min && !this._dropped && this.level() !== 'low') { this._dropped = true; s.autoDrop = Math.min(2, (s.autoDrop || 0) + 1); this.save(); }
+  }
+
+  /** The optional frame-rate readout. */
+  _meter(now, cpu) {
+    const on = this.profile.settings.showFps, m = this.perf;
+    if (!on) { if (m.el) { m.el.remove(); m.el = null; } return; }
+    if (!m.el) { m.el = document.createElement('div'); m.el.id = 'perf'; document.body.appendChild(m.el); m.at = now; m.frames = 0; m.cpu = 0; }
+    m.frames++; m.cpu += cpu;
+    if (now - m.at < 500) return;
+    m.el.textContent = `${Math.round(m.frames * 1000 / (now - m.at))} fps · ${(m.cpu / m.frames).toFixed(1)} ms · ${Math.round(this.renderer.getPixelRatio() * 100) / 100}×`;
+    m.at = now; m.frames = 0; m.cpu = 0;
+  }
+
+  /**
+   * Run something slow behind the loading screen: `job(tick)` builds in steps. One at a time,
+   * so a double click can't build two worlds. If it fails (offline before the code was
+   * fetched, say) the player gets a menu and a reason, not a dead screen.
+   */
+  async _open(label, job) {
+    if (this.busy) return false;
+    this.busy = true;
+    this.ui.hide();
+    this.loading.show(label);
+    await paint();
+    let ok = true;
+    try { await job(this.loading.tick); } catch (err) {
+      ok = false;
+      console.error(err);
+      const offline = /import|fetch|load/i.test(String(err && err.message));
+      this.ui.toast(offline ? 'That part of the game could not be downloaded. Check your connection and try again.' : 'That could not be started. Please try again.', 6000);
+    }
+    this.busy = false;
+    this.dirty = true;
+    this.last = performance.now();
+    this.governor.times.length = 0;
+    this.loading.hide();
+    return ok;
   }
 
   // ------------------------------------------------------------ Races
@@ -252,7 +439,7 @@ class App {
     const ai = mode === 'timetrial' ? [] : quickField(st.aiCount, difficulty, st.players[0].carId);
     const ghost = mode === 'timetrial' ? loadGhost(`${track.id}:${st.players[0].carId}`) : null;
     const laps = track.open ? 1 : st.laps;
-    this.startRace({ track, laps, players, ai, mode, ghost, dynamic, quality: this.profile.settings.quality }, { mode, trackName: track.name, laps, trackId: track.id, carId: st.players[0].carId, hasGhost: !!ghost, dynamic, stage: !!track.open });
+    return this.startRace({ track, laps, players, ai, mode, ghost, dynamic, quality: this.level() }, { mode, trackName: track.name, laps, trackId: track.id, carId: st.players[0].carId, hasGhost: !!ghost, dynamic, stage: !!track.open });
   }
 
   /** Enter pressed at a marker in the world: race an event, open a championship or the garage. */
@@ -266,7 +453,7 @@ class App {
   _worldPanel(show, after = () => {}) {
     const hz = this.horizon;
     if (!hz || this.race) return;
-    this.paused = true;
+    this.paused = this.dirty = true;
     hz.setPaused(true);
     const close = () => {
       this.ui.worldPanelClose = null;
@@ -281,8 +468,13 @@ class App {
   }
 
   /** A garage in the world: Festival HQ (everything), the dealership (buy) or a tuning shop (upgrades). */
-  openGarage(marker = this.horizon && this.horizon.world.garages[0]) {
+  async openGarage(marker = this.horizon && this.horizon.world.garages[0]) {
     const hz = this.horizon;
+    if (!hz || this._opening) return;
+    this._opening = true;
+    let GarageStage;
+    try { GarageStage = await modules.garage(); } catch (e) { this.ui.toast('The garage could not be downloaded. Check your connection.', 5000); return; } finally { this._opening = false; }
+    if (this.horizon !== hz || this.race) return;
     if (this.garage3d) this.garage3d.dispose();
     this.garage3d = new GarageStage(this.renderer, marker.type);
     document.body.classList.add('in-garage');   // hides the driving HUD
@@ -297,14 +489,20 @@ class App {
   }
 
   /** Pause menu → "Go to garage": fast travel to Festival HQ and open it. */
-  goToGarage() {
+  async goToGarage() {
     const hz = this.horizon;
     if (!hz) return;
-    this.paused = false;
-    hz.setPaused(false);
-    this.ui.hide();
-    hz.teleportTo(hz.world.garages[0]);
-    this.openGarage(hz.world.garages[0]);
+    const hq = hz.world.garages[0];
+    if (await this.travel(hq)) await this.openGarage(hq);
+  }
+
+  /** Fast travel: the land at the other end is built behind the loading screen. */
+  async travel(marker) {
+    const hz = this.horizon;
+    if (!hz) return false;
+    const ok = await this._open(`Travelling to ${marker.name}`, (tick) => hz.travelTo(marker, tick));
+    if (this.horizon === hz) { this.paused = false; hz.setPaused(false); }
+    return ok;
   }
 
   /** A championship round raced from its venue; the results screen returns to the world. */
@@ -312,7 +510,7 @@ class App {
     const hz = this.horizon;
     hz.saveState();
     hz.suspend();
-    this.startCareerRace(marker.series, marker);
+    return this.startCareerRace(marker.series, marker);
   }
 
   startCareerRace(seriesId, marker = null) {
@@ -324,23 +522,27 @@ class App {
     const car = getCar(this.profile.selected);
     const players = [this._playerEntry({ name: this.profile.name, colorIndex: paintOf(this.profile), control: this.profile.settings.p1Control }, 0, playerStats(this.profile), car.shape)];
     const ai = seriesField(series);
-    this.startRace({ track, laps: ev.laps, players, ai, mode: 'career', quality: this.profile.settings.quality },
+    return this.startRace({ track, laps: ev.laps, players, ai, mode: 'career', quality: this.level() },
       { mode: 'career', seriesId, trackName: track.name, laps: ev.laps, trackId: track.id, carId: car.id, marker });
   }
 
   // ------------------------------------------------------------ Free Roam
-  startHorizon() {
-    this.disposeRace();
-    this.disposeHorizon();
-    this.ui.hide();
+  async startHorizon() {
+    if (this.busy) return;
     this.audio.init();
-    this.horizon = new Horizon({
-      renderer: this.renderer, input: this.input, audio: this.audio, profile: this.profile, quality: this.profile.settings.quality,
-      onEvent: (marker) => this.onWorldMarker(marker),
-      onSave: () => this.save(),
-      onLevel: () => this._refreshIdleCars(),
+    const ok = await this._open('Opening the island', async (tick) => {
+      const Horizon = await modules.horizon();
+      this.disposeRace();
+      this.disposeHorizon();
+      this.horizon = await Horizon.create({
+        renderer: this.renderer, input: this.input, audio: this.audio, profile: this.profile, quality: this.level(),
+        onEvent: (marker) => this.onWorldMarker(marker),
+        onSave: () => this.save(),
+        onLevel: () => this._refreshIdleCars(),
+      }, tick);
     });
     this.paused = false;
+    if (!ok) { this.disposeHorizon(); this.ui.mainMenu(); } else if (document.hidden) this._autoPause();
   }
 
   /** Drive-up event inside Free Roam: run the circuit as a race, then return to the world. */
@@ -353,7 +555,7 @@ class App {
     const players = [this._playerEntry({ name: this.profile.name, colorIndex: paintOf(this.profile), control: this.profile.settings.p1Control }, 0, playerStats(this.profile), car.shape)];
     const ai = quickField(marker.ai, 0.85, car.id);
     const laps = marker.track.open ? 1 : marker.laps;
-    this.startRace({ track: marker.track, laps, players, ai, mode: 'horizon', dynamic: true, quality: this.profile.settings.quality },
+    return this.startRace({ track: marker.track, laps, players, ai, mode: 'horizon', dynamic: true, quality: this.level() },
       { mode: 'horizon', eventId: marker.id, trackName: marker.track.name, laps, trackId: marker.track.id, carId: car.id, dynamic: true, stage: !!marker.track.open, marker });
   }
 
@@ -363,8 +565,8 @@ class App {
     this.disposeRace();
     this.paused = false;
     this.ui.hide();
-    if (this.horizon) this.horizon.resume(marker);
-    else this.startHorizon();
+    if (this.horizon) { this.horizon.resume(marker); this.last = performance.now(); }
+    else return this.startHorizon();
   }
 
   quitHorizon() {
@@ -392,6 +594,7 @@ class App {
     if (!this.horizon || this.race) return;
     this.paused = true;
     this.horizon.setPaused(true);
+    this.dirty = false;
     this.ui.horizonMap(fromPause);
   }
 
@@ -410,18 +613,23 @@ class App {
 
   fastTravel(marker) {
     if (!this.horizon) return;
-    this.horizon.teleportTo(marker);
-    this.closeMap();
+    this.ui.mapOpen = false;
+    this.horizon.requestMap = false;
+    return this.travel(marker);
   }
 
-  startRace(config, ctx) {
-    this.disposeRace();
-    this.lastRaceConfig = { config, ctx };
-    this.raceCtx = ctx;
-    this.ui.hide();
+  async startRace(config, ctx) {
+    if (this.busy) return;
     this.audio.init();
-    this.race = new Race({ renderer: this.renderer, config, input: this.input, audio: this.audio, onFinish: (results) => this.onRaceFinished(results) });
+    const ok = await this._open(ctx.trackName, async (tick) => {
+      const Race = await modules.race();
+      this.disposeRace();
+      this.lastRaceConfig = { config, ctx };
+      this.raceCtx = ctx;
+      this.race = await Race.create({ renderer: this.renderer, config, input: this.input, audio: this.audio, onFinish: (results) => this.onRaceFinished(results) }, tick);
+    });
     this.paused = false;
+    if (!ok) { if (this.horizon) this.returnToHorizon(); else { this.disposeRace(); this.ui.mainMenu(); } } else if (document.hidden) this._autoPause();
   }
 
   onRaceFinished(results) {
@@ -443,6 +651,7 @@ class App {
       const credits = Math.round((EVENT_PRIZE[me.rank - 1] || 200) * (ctx.laps > 2 ? 1.3 : 1));
       const xp = 500 + Math.max(0, field - me.rank) * 90 + (me.rank === 1 ? 500 : me.rank <= 3 ? 200 : 0);
       this.profile.money += credits;
+      this.profile.stats.earned += credits;
       this.profile.stats.races++;
       if (me.rank === 1) this.profile.stats.wins++;
       if (me.rank <= 3) this.profile.stats.podiums++;
@@ -459,13 +668,14 @@ class App {
   restartRace() {
     if (!this.lastRaceConfig) return this.ui.mainMenu();
     const { config, ctx } = this.lastRaceConfig;
+    config.quality = this.level();
     if (ctx.mode === 'timetrial') { config.ghost = loadGhost(`${ctx.trackId}:${ctx.carId}`); ctx.hasGhost = !!config.ghost; }
     if (ctx.mode === 'career') {
       // Career events can't be replayed once scored; only allow restart mid-race.
-      if (this.race && this.race.state !== 'finished') { this.startRace(config, ctx); return; }
+      if (this.race && this.race.state !== 'finished') return this.startRace(config, ctx);
       return this.horizon ? this.returnToHorizon() : this.ui.mainMenu();
     }
-    this.startRace(config, ctx);
+    return this.startRace(config, ctx);
   }
 
   quitRace() {
@@ -491,16 +701,35 @@ class App {
   }
 
   togglePause() {
-    const live = this.race || this.horizon;
-    if (!live) return;
+    const live = this.live;
+    if (!live || this.busy) return;
     this.paused = !this.paused;
+    this.dirty = true;
     live.setPaused(this.paused);
-    if (this.paused) this.ui.pause(); else this.ui.hide();
+    if (this.paused) this.ui.pause(); else { this.ui.hide(); this.last = performance.now(); }
   }
 
   // ------------------------------------------------------------ Profile
-  save() { saveProfile(this.profile); }
-  resetProfile() { this.profile = resetProfile(); this.setup = null; this._refreshIdleCars(); this.input.setTouchPrefs(this.profile.settings.touch); }
+  save() {
+    if (saveProfile(this.profile) || this._warnedSave) return;
+    this._warnedSave = true;
+    this.ui.toast('This browser is not letting the game save (private window, blocked or full storage). Progress will be lost when you close it.', 8000);
+  }
+
+  /** Start over. The controls, graphics and accessibility settings are kept: only progress goes. */
+  resetProfile() {
+    const settings = this.profile.settings;
+    this.replaceProfile({ ...resetProfile(), settings });
+  }
+
+  /** Swap in a whole profile (reset or import). */
+  replaceProfile(p) {
+    this.profile = p;
+    this.setup = null;
+    this.save();
+    this.applySettings();
+    this._refreshIdleCars();
+  }
   buyCar(id, paint) { const ok = buyCar(this.profile, id, paint); if (ok) this._refreshIdleCars(); return ok; }
   buyUpgrade(carId, upId) { return buyUpgrade(this.profile, carId, upId); }
   restartSeries(id) { restartSeries(this.profile, id); }
@@ -514,20 +743,31 @@ class App {
 
 // All modules are loaded: say so, and give the browser one frame to paint it before the
 // (synchronous) renderer and menu set-up below blocks the main thread.
-const loadingSub = document.querySelector('#loading .sub');
-if (loadingSub) loadingSub.textContent = 'Starting engine…';
-await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+const loading = new Loading();
+loading.set('Starting engine');
+await paint();
 
 try {
-  window.app = new App();
+  window.app = new App(loading);
 } catch (err) {
   // No WebGL (or another start-up failure): clear the loading screen and show the About page instead.
   console.error(err);
   document.getElementById('loading')?.remove();
   const about = document.getElementById('about');
   if (about) {
+    const webgl = (() => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch (e) { return false; } })();
     about.querySelectorAll('.about-back, .about-done').forEach((b) => b.remove());
-    about.querySelector('.about-panel')?.insertAdjacentHTML('afterbegin', '<p class="notice">Turbo Tour could not start: this browser or device does not seem to support WebGL. Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration turned on.</p>');
+    const p = document.createElement('p');
+    p.className = 'notice';
+    p.textContent = webgl ? 'Turbo Tour could not start. Reload the page; if it keeps happening, try another browser.'
+      : 'Turbo Tour could not start: this browser or device does not seem to support WebGL 2. Try a current version of Chrome, Edge, Firefox or Safari, with hardware acceleration turned on.';
+    about.querySelector('.about-panel')?.prepend(p);
     about.classList.remove('hidden');
   }
+}
+
+// Installable and playable offline. Not in a frame or from a file, and never fatal.
+if ('serviceWorker' in navigator && window.top === window && /^https?:$/.test(location.protocol)) {
+  const register = () => navigator.serviceWorker.register('./sw.js').catch(() => { /* no offline play */ });
+  if (document.readyState === 'complete') register(); else addEventListener('load', register);
 }

@@ -9,7 +9,10 @@ import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
 import { buildSky } from './sky.js';
 import { addBandAttributes, bandMaterial } from './bands.js';
-import { vegetationMesh } from './nature.js';
+import { vegetationMesh, vegetationSteps } from './nature.js';
+import { substeps, MAX_FRAME } from './step.js';
+import { fmtSpeed } from './format.js';
+import { terrainLayer } from './worldmap.js';
 import { HorizonHUD } from './horizonhud.js';
 import { Traffic } from './traffic.js';
 import { PropKit, mergeByMaterial } from './props.js';
@@ -23,7 +26,10 @@ import { crashShake } from './crash.js';
 
 const CHUNK = 200;        // metres
 const SEG = 20;           // terrain cells per chunk side (10 m)
-const VIEW_R = 1150;      // chunks are kept within this radius of the player
+// chunks are kept within this radius of the player
+const VIEW_RADIUS = { high: 1150, medium: 1000, low: 850 };
+const BUILD_MS = 2;       // main-thread time a frame may spend building chunks while driving
+const HURRY_MS = 8;       // ... when the nearest missing chunk is close enough to be seen
 const PROP_DRAW = 900;    // markers, gantries and boards further than this are not drawn (beams always are)
 const clamp = THREE.MathUtils.clamp;
 
@@ -31,7 +37,19 @@ const ROAD_COLORS = { highway: 0x3a3a40, road: 0x3c3c42, lane: 0x45444a, dirt: 0
 
 export class Horizon {
   /**
-   * @param {object} o { renderer, input, audio, profile, quality, onEvent(marker), onSave(), onLevel(level) }
+   * Open the island. Building it takes seconds on a slow device, so it is done in steps with
+   * `tick(label, fraction)` awaited between them: the page keeps painting its progress bar.
+   */
+  static async create(o, tick = () => {}) {
+    const world = await World.create((label, f) => tick(label, f * 0.45));
+    await tick('Laying the asphalt', 0.45);
+    const h = new Horizon({ ...o, world });
+    await h._load(tick);
+    return h;
+  }
+
+  /**
+   * @param {object} o { renderer, input, audio, profile, quality, onEvent(marker), onSave(), onLevel(level), world }
    *   onEvent is called with the marker the player pressed Enter at: an event, a championship venue or a garage.
    */
   constructor(o) {
@@ -40,14 +58,15 @@ export class Horizon {
     this.onEvent = o.onEvent; this.onSave = o.onSave; this.onLevel = o.onLevel || (() => {});
     this.prog = this.profile.horizon;
     this.highQ = this.quality !== 'low';
+    this.viewR = VIEW_RADIUS[this.quality] || VIEW_RADIUS.high;
 
-    this.world = new World();
+    this.world = o.world || new World();
     this.scene = new THREE.Scene();
     this.batcher = new Batcher(this.scene);   // chunk meshes, one draw call per shared material
     const th = this.world.theme;
     this.scene.fog = new THREE.Fog(th.fog, 300, 1900);
     buildSky(this.scene, th);
-    this.sun = buildSun(this.scene, th, this.highQ, 100);
+    this.sun = buildSun(this.scene, th, this.highQ, 100, this.quality);
     this.envTex = buildEnvironment(this.renderer, th);
     this.scene.environment = this.envTex;
     this.scene.environmentIntensity = 0.9;
@@ -57,6 +76,9 @@ export class Horizon {
     this.boardMeshes = new Map();
     this.time = 0;
     this.paused = false; this.suspended = false;
+    this.job = null;            // the chunk being built, a slice per frame
+    this.queue = [];            // chunks still to build, nearest last
+    this.queueAt = null;        // where the player was when the queue was made
     this.waypoint = null;
     this.route = null; this.routeIdx = null; this.routeTimer = 0;
     this.prompt = null;
@@ -86,10 +108,32 @@ export class Horizon {
     this.hud = new HorizonHUD(this);
     if (['new', 'moved', 'event'].includes(this.prog.guide)) this._guideStep(this.prog.guide);
     this.resize();
-    this._streamChunks(true); this._cullProps(true);
+  }
+
+  /** The slow part of opening the world, in steps: the land around the player, the map, the shaders. */
+  async _load(tick) {
+    await this._buildAll(tick, 0.5, 0.8);
+    this._cullProps(true);
     snapChaseCamera(this.camera, this.car, this.tmp2);
+    aimSun(this.sun, this.tmp2.copy(this.car.pos));
+    await tick('Drawing the map', 0.82);
+    terrainLayer(this.world);        // the radar's and the map's background: made here, not on the first frame
+    await tick('Warming up the graphics', 0.9);
+    await this.renderer.compileAsync(this.scene, this.camera);
+    this.render();                   // the first frame uploads every buffer and texture: behind the loading screen
+    await tick('Ready', 1);
     this._setupAudio();
     this.input.setTouchVisible(true, 'roam');
+  }
+
+  /** Build every chunk around the player, reporting progress from `a` to `b`. */
+  async _buildAll(tick, a, b) {
+    this._queueChunks();
+    const total = Math.max(1, this.queue.length);
+    while (this.queue.length || this.job) {
+      this._buildFor(30);
+      await tick('Raising the land', a + (b - a) * (1 - this.queue.length / total));
+    }
   }
 
   // ------------------------------------------------------------ Setup
@@ -400,51 +444,86 @@ export class Horizon {
   }
 
   // ------------------------------------------------------------ Chunk streaming
-  _chunkKey(cx, cz) { return `${cx},${cz}`; }
+  /** One number per chunk: the island is ±20 chunks across, so this never collides. */
+  _chunkKey(cx, cz) { return (cx + 512) * 1024 + (cz + 512); }
 
-  /** Build missing chunks near the player (all of them when `all`, else a couple per frame) and drop far ones; `dt` is the frame's game time. */
-  _streamChunks(all = false, dt = 0) {
+  /** List the chunks missing around the player, nearest last (the queue is popped from its end). */
+  _queueChunks() {
     const px = this.car.pos.x, pz = this.car.pos.z;
+    const ccx = Math.floor(px / CHUNK), ccz = Math.floor(pz / CHUNK);
+    const R = Math.ceil(this.viewR / CHUNK);
+    const want = this.queue;
+    want.length = 0;
+    for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
+      const cx = ccx + dx, cz = ccz + dz;
+      const wx = (cx + 0.5) * CHUNK, wz = (cz + 0.5) * CHUNK;
+      const d = Math.hypot(wx - px, wz - pz);
+      if (d > this.viewR) continue;
+      const key = this._chunkKey(cx, cz);
+      if (this.chunks.has(key) || (this.job && this.job.key === key)) continue;
+      if (coastDist(wx, wz) < -CHUNK) continue;   // open sea: nothing to build
+      want.push({ cx, cz, key, d });
+    }
+    want.sort((a, b) => b.d - a.d);
+    this.queueAt = { x: px, z: pz };
+  }
+
+  /** Drop the chunks the player has left behind. */
+  _evictChunks() {
+    const px = this.car.pos.x, pz = this.car.pos.z, far = this.viewR + 320;
+    for (const [key, c] of this.chunks) {
+      if (Math.hypot(c.x - px, c.z - pz) <= far) continue;
+      this.scene.remove(c.group);
+      for (const h of c.batched) this.batcher.remove(h);
+      disposeGroup(c.group);
+      this.chunks.delete(key);
+    }
+  }
+
+  /** Work on the queue for about `ms` milliseconds (at least one slice). */
+  _buildFor(ms) {
+    const end = performance.now() + ms;
+    do {
+      if (!this.job) {
+        const w = this.queue.pop();
+        if (!w) return;
+        this.job = { key: w.key, steps: this._chunkSteps(w.cx, w.cz) };
+      }
+      const r = this.job.steps.next();
+      if (r.done) {
+        this.chunks.set(this.job.key, r.value);
+        this.scene.add(r.value.group);
+        this.job = null;
+      }
+    } while (performance.now() < end);
+  }
+
+  /**
+   * Keep the land around the player built. While driving, a chunk is built a slice at a time
+   * within a couple of milliseconds a frame (a whole one took 8-20 ms: a dropped frame each).
+   * `all` builds everything now: after fast travel or an event, when a pause is expected.
+   */
+  _streamChunks(all = false, dt = 0) {
     // Drop far chunks once a second of game time, whatever the frame rate (a slow device must
     // not skip it, or it keeps ever more chunks and slows down further), and straight away
     // after a jump (`all`: fast travel, resume), before the new area is built.
     this.evictTimer = (this.evictTimer ?? 1) - dt;
     if (all || this.evictTimer <= 0) {
       this.evictTimer = 1;
-      for (const [key, c] of this.chunks) {
-        if (Math.hypot(c.x - px, c.z - pz) > VIEW_R + 320) {
-          this.scene.remove(c.group);
-          for (const h of c.batched) this.batcher.remove(h);
-          disposeGroup(c.group);
-          this.chunks.delete(key);
-        }
-      }
+      this._evictChunks();
       // after a jump the old area's slots rarely fit the new one's pieces: pack the batches
       if (all) this.batcher.compact();
     }
-    const ccx = Math.floor(px / CHUNK), ccz = Math.floor(pz / CHUNK);
-    const R = Math.ceil(VIEW_R / CHUNK);
-    const want = [];
-    for (let dx = -R; dx <= R; dx++) for (let dz = -R; dz <= R; dz++) {
-      const cx = ccx + dx, cz = ccz + dz;
-      const wx = (cx + 0.5) * CHUNK, wz = (cz + 0.5) * CHUNK;
-      if (coastDist(wx, wz) < -CHUNK) continue;   // open sea: nothing to build
-      const d = Math.hypot(wx - px, wz - pz);
-      if (d > VIEW_R) continue;
-      const key = this._chunkKey(cx, cz);
-      if (!this.chunks.has(key)) want.push({ cx, cz, key, d });
-    }
-    want.sort((a, b) => a.d - b.d);
-    const budget = all ? want.length : 2;
-    for (let i = 0; i < Math.min(budget, want.length); i++) {
-      const w = want[i];
-      const c = this._buildChunk(w.cx, w.cz);
-      this.chunks.set(w.key, c);
-      this.scene.add(c.group);
-    }
+    const p = this.car.pos, q = this.queueAt;
+    if (all || !q || Math.abs(p.x - q.x) > 40 || Math.abs(p.z - q.z) > 40) this._queueChunks();
+    if (all) { while (this.queue.length || this.job) this._buildFor(1000); return; }
+    if (!this.queue.length && !this.job) return;
+    const next = this.queue[this.queue.length - 1];
+    this._buildFor(next && next.d < 600 ? HURRY_MS : BUILD_MS);
   }
 
-  _buildChunk(cx, cz) {
+  /** Build one chunk as a generator: pauses between slices of a fraction of a millisecond, returns the chunk. */
+  *_chunkSteps(cx, cz) {
     const W = this.world;
     const x0 = (cx + 0.5) * CHUNK, z0 = (cz + 0.5) * CHUNK;
     const group = new THREE.Group();
@@ -456,6 +535,7 @@ export class Horizon {
     const col = new THREE.Color();
     const d = 3;
     for (let i = 0; i < n; i++) {
+      if (i % (SEG + 1) === 0) yield;   // a row at a time
       const x = x0 + pos.getX(i), z = z0 + pos.getZ(i);
       const h = W.terrainHeight(x, z);
       pos.setY(i, h);
@@ -463,9 +543,9 @@ export class Horizon {
       const hz = W.terrainHeight(x, z + d) - W.terrainHeight(x, z - d);
       const nx = -hx / (2 * d), nz = -hz / (2 * d);
       const l = Math.hypot(nx, 1, nz);
-      normals.set([nx / l, 1 / l, nz / l], i * 3);
+      normals[i * 3] = nx / l; normals[i * 3 + 1] = 1 / l; normals[i * 3 + 2] = nz / l;
       groundColor(W, x, z, h, col);
-      colors.set([col.r, col.g, col.b], i * 3);
+      colors[i * 3] = col.r; colors[i * 3 + 1] = col.g; colors[i * 3 + 2] = col.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
@@ -473,6 +553,7 @@ export class Horizon {
       const nr = W.nearestGlobal(x, z, 3);   // 40 m cells: reaches past the 110 m fade
       return nr.idx < 0 ? { s: 0, dist: 1e4 } : { s: W.samples[nr.idx].li * 2, dist: nr.dist };
     }, x0, z0);
+    yield;
     const mesh = new THREE.Mesh(geo, this.terrainMat);
     mesh.position.set(x0, 0, z0);
     mesh.receiveShadow = true;
@@ -504,18 +585,22 @@ export class Horizon {
       };
       const q = this.highQ ? 1 : 0.55;
       const trees = spot(Math.round(density * CHUNK * CHUNK * q), 6.5, [0.75, 0.6]);
+      yield;
       const under = spot(Math.round(Math.max(6, density * CHUNK * CHUNK * 0.6) * q), 3.5, [0.7, 0.9]);
-      const veg = vegetationMesh([[biome, trees, 'trees'], [biome, under, 'under']], this.highQ);   // one draw call per chunk
+      yield;
+      const veg = yield* vegetationSteps([[biome, trees, 'trees'], [biome, under, 'under']], this.highQ);   // one draw call per chunk
       if (veg) group.add(veg);
+      yield;
     }
 
     // City blocks: buildings on lots between the streets
-    if (inCity) this._buildCityLots(chunk, x0, z0);
+    if (inCity) { this._buildCityLots(chunk, x0, z0); yield; }
     // Roadside props; the solid ones join the chunk's colliders
     const props = this.propsByChunk.get(this._chunkKey(cx, cz));
     if (props) {
       this.propKit.build(group, props);
       for (const p of props) chunk.buildings.push(...p.colliders);
+      yield;
     }
     // Terrain, plants, buildings and props share their materials with every other chunk:
     // move them into the world's batches (one draw call per material for all chunks).
@@ -599,13 +684,17 @@ export class Horizon {
     this.prompt = null; this.promptCooldown = 2;
   }
 
-  /** Fast travel to a marker. */
-  teleportTo(marker) {
+  /** Fast travel to a marker; the land there is built in steps, with `tick` awaited between them. */
+  async travelTo(marker, tick) {
     this.placeAt(marker.idx, 4);
     this._updateRoute();
     this.endDrift(true); this.zone = null;
-    this._streamChunks(true); this._cullProps(true);
+    this._evictChunks();
+    this.batcher.compact();      // the old area's slots rarely fit the new one's pieces
+    await this._buildAll(tick, 0.05, 0.95);
+    this._cullProps(true);
     snapChaseCamera(this.camera, this.car, this.tmp2);
+    aimSun(this.sun, this.tmp2.copy(this.car.pos));
     this.promptCooldown = 2;
     this.hud.popup(marker.name.toUpperCase(), 'fast travel');
   }
@@ -618,7 +707,7 @@ export class Horizon {
 
   update(dt) {
     if (this.paused || this.suspended) return;
-    dt = Math.min(dt, 1 / 20);
+    dt = Math.min(dt, MAX_FRAME);
     this.time += dt;
     const car = this.car;
     const p = this.profile;
@@ -638,18 +727,21 @@ export class Horizon {
 
     const prevIdx = car.trackIdx;
     const prevPos = this.tmp.copy(car.pos);
-    const steps = 2, sdt = dt / steps;
+    const steps = substeps(dt), sdt = dt / steps, env = this.env || (this.env = { track: this.world, live: true });
+    let wall = 0;     // the hardest hit of the frame (each step starts its own at 0)
     for (let s = 0; s < steps; s++) {
-      car.update(sdt, { track: this.world, live: true });
+      car.update(sdt, env);
       this._collideWorld(car);
+      if (car.wallHit > wall) wall = car.wallHit;
     }
+    car.wallHit = wall;
     this.traffic.update(dt);
     // car-to-car hits: shake and sound scale with the change of speed (ΔV) the hit gave us
     this.crashCd = (this.crashCd || 0) - dt;
     if (car.carHit > 1.5) {
       this.camera.userData.shake = Math.max(this.camera.userData.shake, crashShake(car.carHit));
       this.audio.impact(car.carHit);
-      if (car.carHit > 6 && this.crashCd <= 0) { this.crashCd = 2; this.hud.toast(`Crash · ΔV ${Math.round(car.carHit * 3.6)} km/h`); }
+      if (car.carHit > 6 && this.crashCd <= 0) { this.crashCd = 2; this.hud.toast(`Crash · ΔV ${fmtSpeed(car.carHit * 3.6)}`); }
     }
     car.carHit = 0;
     const moved = Math.hypot(car.pos.x - prevPos.x, car.pos.z - prevPos.z);
@@ -657,12 +749,12 @@ export class Horizon {
 
     this._updateZones(car, prevIdx, dt);
     this._updateBoards(car);
-    this._updateMarkers(car);
+    this._updateMarkers(car, dt);
     this.routeTimer = (this.routeTimer || 0) - dt;
     if (this.waypoint && this.routeTimer <= 0) { this.routeTimer = 0.4; this._updateRoute(); }
 
     // Effects, camera, sound
-    this.fx.setViewport(this.viewport.h, this.camera.fov);
+    this.fx.setViewport(this.viewport.h * this.renderer.getPixelRatio(), this.camera.fov);
     this.fx.update([car], dt);
     if (car.wallHit > 4) { this.camera.userData.shake = Math.min(0.6, car.wallHit * 0.05); this.audio.impact(car.wallHit); }
     updateChaseCamera(this.camera, car, dt, this.tmp2);
@@ -799,7 +891,7 @@ export class Horizon {
     const best = kph > prev;
     if (best) this.prog.traps[t.id] = Math.round(kph);
     this.audio.lap();
-    this.hud.popup(`${Math.round(kph)} km/h · ${this._starStr(stars)}`, best ? (prev ? 'SPEED TRAP · NEW BEST' : 'SPEED TRAP') : `SPEED TRAP · best ${Math.round(prev)} km/h`);
+    this.hud.popup(`${fmtSpeed(kph)} · ${this._starStr(stars)}`, best ? (prev ? 'SPEED TRAP · NEW BEST' : 'SPEED TRAP') : `SPEED TRAP · best ${fmtSpeed(prev)}`);
     this._reward(stars - prevStars, 300);
   }
 
@@ -824,7 +916,7 @@ export class Horizon {
     const prevStars = this._stars(prev, z.stars);
     if (avg > prev) this.prog.zones[z.id] = Math.round(avg);
     this.audio.lap();
-    this.hud.popup(`${Math.round(avg)} km/h avg · ${this._starStr(stars)}`, avg > prev ? 'SPEED ZONE · NEW BEST' : `SPEED ZONE · best ${Math.round(prev)} km/h`);
+    this.hud.popup(`${fmtSpeed(avg)} avg · ${this._starStr(stars)}`, avg > prev ? 'SPEED ZONE · NEW BEST' : `SPEED ZONE · best ${fmtSpeed(prev)}`);
     this._reward(stars - prevStars, 300);
   }
 
@@ -873,7 +965,7 @@ export class Horizon {
   }
 
   /** Discovery of markers and the "start event" prompt. */
-  _updateMarkers(car) {
+  _updateMarkers(car, dt = 1 / 60) {
     const W = this.world;
     this.prompt = null;
     for (const m of W.markers) {
@@ -892,7 +984,7 @@ export class Horizon {
       } else if (m.kind === 'garage' && d2 < 9 * 9) this.prompt = m;
     }
     // guide: reaching the first event's ring moves the tour on; the last tip times out
-    this.guideTimer = (this.guideTimer || 0) + 1 / 60;
+    this.guideTimer = (this.guideTimer || 0) + dt;
     if (this.prog.guide === 'event' && this.prompt && this.prompt.kind === 'event') this._guideStep('race');
     else if (this.prog.guide === 'race' && this.guideTimer > 14) this._guideStep('done');
     if (this.waypoint) {
@@ -919,9 +1011,9 @@ export class Horizon {
 
   markerBest(m) {
     const P = this.prog;
-    if (m.kind === 'trap') return P.traps[m.id] ? `${P.traps[m.id]} km/h · ${this._starStr(this._stars(P.traps[m.id], m.stars))}` : 'Not set';
+    if (m.kind === 'trap') return P.traps[m.id] ? `${fmtSpeed(P.traps[m.id])} · ${this._starStr(this._stars(P.traps[m.id], m.stars))}` : 'Not set';
     if (m.kind === 'drift') return P.drifts[m.id] ? `${P.drifts[m.id].toLocaleString()} pts · ${this._starStr(this._stars(P.drifts[m.id], m.stars))}` : 'Not set';
-    if (m.kind === 'zone') return P.zones[m.id] ? `${P.zones[m.id]} km/h avg · ${this._starStr(this._stars(P.zones[m.id], m.stars))}` : 'Not set';
+    if (m.kind === 'zone') return P.zones[m.id] ? `${fmtSpeed(P.zones[m.id])} avg · ${this._starStr(this._stars(P.zones[m.id], m.stars))}` : 'Not set';
     if (m.kind === 'event') return P.events[m.id] ? `Best finish: P${P.events[m.id]}` : 'Not raced yet';
     if (m.kind === 'series') return this.seriesStatus(m.series).text;
     if (m.kind === 'garage') return { hq: 'Your cars: switch, paint, upgrade', dealer: 'Browse and buy cars', tuning: 'Upgrade your car' }[m.type];

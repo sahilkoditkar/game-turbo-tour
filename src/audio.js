@@ -20,7 +20,7 @@ export class AudioSystem {
     try {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.volume;
+      this.master.gain.value = this.enabled ? this.volume : 0;   // (starting up used to ignore "sound off")
       this.master.connect(this.ctx.destination);
     } catch (e) { this.ctx = null; }
   }

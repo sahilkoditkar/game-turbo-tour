@@ -8,10 +8,28 @@ import { HUD } from './hud.js';
 import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
 import { buildSky, buildBackdrop } from './sky.js';
+import { substeps, MAX_FRAME } from './step.js';
+import { fmtTime, fmtDelta } from './format.js';
 
 const clamp = THREE.MathUtils.clamp;
 
 export class Race {
+  /**
+   * Set a race up with the page still painting: `tick(label, fraction)` is awaited between the
+   * steps, and the shaders are compiled and the first frame drawn behind the loading screen.
+   */
+  static async create(o, tick = () => {}) {
+    await tick('Building the circuit', 0.15);
+    const race = new Race(o);
+    await tick('Warming up the graphics', 0.7);
+    await o.renderer.compileAsync(race.scene, race.cameras[0]);
+    race.render();
+    await tick('Ready', 1);
+    race._setupAudio();
+    race.input.setTouchVisible(race.players.length === 1);
+    return race;
+  }
+
   /**
    * @param {object} o
    * @param {THREE.WebGLRenderer} o.renderer
@@ -56,14 +74,12 @@ export class Race {
     this.fx = new DriftFx(this.scene, this.track, this.quality);
     this.hud = new HUD(this.players.length, this.track, this.cars, this.config);
     this._setupCameras();
-    this._setupAudio();
-    this.input.setTouchVisible(this.players.length === 1);
     this.track.setStartLights(0, false);
     this._setupGhost();
   }
 
   _lights() {
-    this.sun = buildSun(this.scene, this.theme, this.quality !== 'low');
+    this.sun = buildSun(this.scene, this.theme, this.quality !== 'low', 90, this.quality);
   }
 
   _environment() {
@@ -198,7 +214,7 @@ export class Race {
 
   update(dt) {
     if (this.paused) return;
-    dt = Math.min(dt, 1 / 20);
+    dt = Math.min(dt, MAX_FRAME);
     this.elapsed += dt;
 
     // Countdown
@@ -237,19 +253,23 @@ export class Race {
     }
 
     // Physics (sub-step for stability at high speed)
-    const steps = 2, sdt = dt / steps;
+    const steps = substeps(dt), sdt = dt / steps, env = this.env || (this.env = { track: this.track, live });
+    env.live = live;
+    for (const car of this.cars) car.hardest = 0;
     for (let s = 0; s < steps; s++) {
-      for (const car of this.cars) car.update(sdt, { track: this.track, live });
+      for (const car of this.cars) { car.update(sdt, env); if (car.wallHit > car.hardest) car.hardest = car.wallHit; }
       this._collideCars();
     }
+    for (const car of this.cars) car.wallHit = car.hardest;   // each step starts its own at 0: keep the frame's hardest
 
     // Laps / progress / ranking
     for (const car of this.cars) this._lapLogic(car);
+    for (const car of this.players) this._traceLap(car);
     this._rank();
     this._updateDynamic(dt);
 
     // Skid marks and tyre smoke
-    this.fx.setViewport(this.viewports[0].h, this.cameras[0].fov);
+    this.fx.setViewport(this.viewports[0].h * this.renderer.getPixelRatio(), this.cameras[0].fov);   // point sizes are in device pixels
     this.fx.update(this.cars, dt);
 
     // Cameras, audio, fx
@@ -266,12 +286,13 @@ export class Race {
     });
     // the AI cars nearest player 1's camera
     const cam0 = this.cameras[0], e = cam0.matrixWorld.elements, rl = Math.hypot(e[0], e[2]) || 1;
-    const others = [];
-    this.cars.forEach((c, i) => { if (!c.isPlayer) others.push({ key: 'ai' + i, x: c.pos.x, z: c.pos.z, speedFrac: clamp(c.speed / c.stats.maxSpeed, 0, 1), throttle: c.input.throttle }); });
+    const others = this.others || (this.others = this.cars.filter((c) => !c.isPlayer).map((c, i) => ({ car: c, key: 'ai' + i, x: 0, z: 0, speedFrac: 0, throttle: 0 })));
+    for (const o of others) { o.x = o.car.pos.x; o.z = o.car.pos.z; o.speedFrac = clamp(o.car.speed / o.car.stats.maxSpeed, 0, 1); o.throttle = o.car.input.throttle; }
     this.audio.updateCrowd(others, { x: cam0.position.x, z: cam0.position.z, rx: e[0] / rl, rz: e[2] / rl }, this.players.length > 1 ? 0.7 : 1);
 
     // Shadow camera follows the players, snapped to shadow-map texels so edges don't shimmer
-    const focus = this.players.length === 1 ? this.players[0].pos.clone() : this.players[0].pos.clone().add(this.players[1].pos).multiplyScalar(0.5);
+    const focus = this.tmp2.copy(this.players[0].pos);
+    if (this.players.length > 1) focus.add(this.players[1].pos).multiplyScalar(0.5);
     aimSun(this.sun, focus);
     if (this.players.length > 1) {
       const d = this.players[0].pos.distanceTo(this.players[1].pos);
@@ -315,14 +336,14 @@ export class Race {
     const tr = this.track;
     if (tr.open) {
       if (!car.finished && car.trackIdx >= tr.finishIdx && tr._param(car.pos, car.trackIdx) >= 0) {
-        const t = this.time - car.lapStart;
+        const at = this._lineTime(car, tr.finishIdx), t = at - car.lapStart;
         car.lapTimes.push(t); car.bestLap = t;
-        car.finished = true; car.finishTime = this.time;
+        car.finished = true; car.finishTime = at;
         if (car.isPlayer) {
           let sub = `P${car.rank}`;
           if (this.ghost && car.playerIndex === 0) {
             const ref = this.ghostData ? this.ghostData.lapTime : null;
-            if (ref) { const d = t - ref; sub = `${d <= 0 ? '' : '+'}${d.toFixed(3)} vs ghost`; }
+            if (ref) { const d = t - ref; sub = `${fmtDelta(d)} vs ghost`; }
             if (this.recording) { this.recording.lapTime = t; this.bestRecording = this.recording; this.recording = null; }
           }
           this.audio.lap();
@@ -337,17 +358,18 @@ export class Race {
     if (car.nextSector < C && sector === car.nextSector) car.nextSector++;
     else if (car.nextSector === C && sector === 0 && !car.finished) {
       // crossed the start/finish line in the right direction
+      const at = this._lineTime(car, 0);
       if (car.lap >= 1) {
-        const t = this.time - car.lapStart;
+        const t = at - car.lapStart;
         car.lapTimes.push(t);
         const wasBest = t < car.bestLap;
-        if (wasBest) car.bestLap = t;
+        if (wasBest) { car.bestLap = t; car.bestTrace = car.trace; }
         if (car.isPlayer) {
           this.audio.lap();
           let sub = wasBest ? 'BEST LAP' : '';
           if (this.ghost && car.playerIndex === 0) {
             const ref = this.ghostData ? this.ghostData.lapTime : null;
-            if (ref) { const d = t - ref; sub = `${d <= 0 ? '' : '+'}${d.toFixed(3)} vs ghost`; }
+            if (ref) { const d = t - ref; sub = `${fmtDelta(d)} vs ghost`; }
             if (this.recording && (!this.bestRecording || t < this.bestRecording.lapTime)) {
               this.recording.lapTime = t;
               this.bestRecording = this.recording;
@@ -357,13 +379,14 @@ export class Race {
         }
       }
       car.lap++;
-      car.lapStart = this.time;
+      car.lapStart = at;
+      car.trace = null;
       car.nextSector = 1;
       if (this.ghost && car.playerIndex === 0 && !car.finished) this.recording = { step: 0.05, samples: [], lapTime: null };
       if (this.ghost && car.playerIndex === 0 && car.lap > this.config.laps) this.recording = null;
       if (car.lap > this.config.laps) {
         car.finished = true;
-        car.finishTime = this.time;
+        car.finishTime = at;
         if (car.isPlayer) this.hud.flash(car.playerIndex, 'FINISH!', `P${car.rank}`);
       }
       if (car.isPlayer && car.lap === this.config.laps && !car.finished) this.hud.flash(car.playerIndex, 'FINAL LAP', '');
@@ -371,15 +394,46 @@ export class Race {
     car.progress = (car.lap - 1) * tr.count + tr.progressAt(car.pos, car.trackIdx);
   }
 
+  /**
+   * When the car's reference point was exactly on the line at sample `idx`. The check runs once
+   * a frame, so the car is already a little past it: at 30 fps up to 33 ms, which used to be
+   * the resolution of a lap time. Work back from how far past it is and how fast it is going.
+   */
+  _lineTime(car, idx) {
+    const s = this.track.samples[idx], v = car.vel.x * s.t.x + car.vel.z * s.t.z;
+    if (v < 1) return this.time;
+    const past = (this.track.progressAt(car.pos, car.trackIdx) - idx) * this.track.spacing;
+    return this.time - clamp(past / v, -0.1, 0.1);
+  }
+
+  /** Note when the player passed each point of this lap, and compare with their best lap there. */
+  _traceLap(car) {
+    if (car.finished || car.lap < 1 || this.track.open) { car.delta = null; return; }
+    const N = this.track.count, i = car.trackIdx, t = this.time - car.lapStart;
+    if (!car.trace) { car.trace = new Float32Array(N).fill(-1); car.traceAt = 0; }
+    // fill the points passed since the last frame (a fast car passes several a frame)
+    if (i >= car.traceAt && i - car.traceAt < 60) { for (let k = car.traceAt; k <= i; k++) if (car.trace[k] < 0) car.trace[k] = t; car.traceAt = i; }
+    const best = car.bestTrace ? car.bestTrace[i] : -1;
+    car.delta = best >= 0 && t > 1 ? t - best : null;
+  }
+
   _rank() {
-    const sorted = [...this.cars].sort((a, b) => {
+    // sorted in place, kept from frame to frame: nearly in order already
+    const sorted = this.ranking || (this.ranking = [...this.cars]);
+    sorted.sort((a, b) => {
       if (a.finished && b.finished) return a.finishTime - b.finishTime;
       if (a.finished) return -1;
       if (b.finished) return 1;
       return b.progress - a.progress;
     });
-    sorted.forEach((c, i) => c.rank = i + 1);
-    this.ranking = sorted;
+    for (let i = 0; i < sorted.length; i++) sorted[i].rank = i + 1;
+  }
+
+  /** Seconds between two cars at the follower's speed (positive: `a` is ahead of `b`). */
+  gapTime(a, b) {
+    if (a.finished && b.finished) return b.finishTime - a.finishTime;
+    const metres = (a.progress - b.progress) * this.track.spacing;
+    return metres / Math.max(10, (metres > 0 ? b : a).speed);
   }
 
   /**
@@ -439,7 +493,6 @@ export class Race {
 
   render() {
     const r = this.renderer;
-    const H = window.innerHeight;
     r.setScissorTest(true);
     this.viewports.forEach((v, i) => {
       r.setViewport(v.x, v.y, v.w, v.h);
@@ -448,7 +501,6 @@ export class Race {
       r.render(this.scene, this.cameras[i]);
     });
     r.setScissorTest(false);
-    void H;
   }
 
   setPaused(p) { this.paused = p; if (p) this.audio.stopEngines(); else this._setupAudio(); }
@@ -462,10 +514,4 @@ export class Race {
     disposeScene(this.scene);
     releaseShadowTextures(this.renderer);
   }
-}
-
-export function fmtTime(t) {
-  if (t === null || t === undefined || !isFinite(t)) return '--:--.---';
-  const m = Math.floor(t / 60), s = Math.floor(t % 60), ms = Math.floor((t * 1000) % 1000);
-  return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
 }

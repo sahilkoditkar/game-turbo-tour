@@ -1,10 +1,17 @@
 // Free Roam HUD: speed, radar minimap with its compass bezel, waypoint, event prompt,
 // live drift/speed-zone score, XP, and popups/toasts for skills and discoveries.
 import { levelForXp, CITY } from './worlddef.js';
-import { terrainLayer, MAP_EXTENT, ROAD_STYLE, ROUTE_COLOR, MARKER_COLORS, drawMarkerIcon, drawPin, drawPlayerArrow, drawPropFootprints } from './worldmap.js';
+import { esc, setText, setClass, setFill } from './dom.js';
+import { speedNum, speedUnit } from './format.js';
+import { keyLabel } from './input.js';
+import { terrainLayer, MAP_EXTENT, ROAD_STYLE, ROUTE_COLOR, MARKER_COLORS, stampMarker, drawPin, drawPlayerArrow, drawPropFootprints } from './worldmap.js';
 
 const RADAR_NEAR = 320, RADAR_FAR = 680;   // metres shown top to bottom, standing still → flat out
 const RADAR_KINDS = ['dirt', 'lane', 'street', 'road', 'highway'];
+const RADAR_ROAD_W = { highway: 20, road: 14, street: 13, lane: 10, dirt: 9 };
+const LAYER_MARGIN = 150;    // metres the pre-drawn ground layer reaches past the radar, so it lasts a few seconds of driving
+
+const TURN_GLYPH = { left: '↰', right: '↱', ahead: '↑', back: '↶', arrive: '◎' };
 
 export class HorizonHUD {
   constructor(hz) {
@@ -25,6 +32,7 @@ export class HorizonHUD {
     this.other.classList.add('hidden');
     this.divider.className = 'hidden';
     this.el.className = 'hud hz';
+    this.el['_c_has-prompt'] = this.el['_c_has-zone'] = undefined;   // setClass remembers; the line above forgot
     this.el.classList.remove('hidden');
     this.el.innerHTML = `
       <div class="hz-top-left">
@@ -34,27 +42,28 @@ export class HorizonHUD {
       </div>
       <div class="hz-top-right">
         <div class="hz-level">LEVEL <b>1</b></div>
-        <div class="hz-xpbar"><i style="width:0%"></i></div>
+        <div class="hz-xpbar"><i></i></div>
         <div class="hz-xptext">0 / 1,500 XP</div>
         <div class="hz-wallet"><span>WALLET</span><b class="hz-money">0 cr</b><i class="hz-gain"></i></div>
       </div>
       <div class="bottom-right hz-br">
-        <div class="speed"><b>0</b><small>km/h</small></div>
-        <div class="gear-bar"><i style="width:0%"></i></div>
+        <div class="speed"><b>0</b><small>${speedUnit()}</small></div>
+        <div class="gear-bar"><i></i></div>
       </div>
       <div class="hz-radarbox"><canvas class="hz-radar"></canvas><div class="hz-radarcap"><b class="hz-capregion"></b><span class="hz-caproad"></span></div></div>
       <div class="hz-waypoint hidden"><span class="turn"></span><div><div class="instr"></div><div class="info"><b></b> · <span class="name"></span></div></div></div>
       <div class="hz-prompt hidden"></div>
-      <div class="hz-guide hidden"><div><b></b><span></span></div><button class="small ghost">Skip tour</button></div>
+      <div class="hz-guide hidden"><div><b></b><span></span></div><button type="button" class="small ghost">Skip tour</button></div>
       <div class="hz-live hidden"><div class="label"></div><div class="score"></div></div>
       <div class="msg"><span class="main"></span><span class="sub"></span></div>
       <div class="hz-toasts"></div>
       <button class="hz-mapbtn">MAP</button>
-      <div class="hz-hint"><kbd>M</kbd> map · <kbd>Enter</kbd> at a marker · <kbd>R</kbd> back to road · <kbd>Esc</kbd> pause</div>`;
+      <div class="hz-hint"><kbd>M</kbd> map · <kbd>${esc(keyLabel(this.hz.input.schemes.wasd.reset[0]))}</kbd> back to the road · <kbd>C</kbd> camera · <kbd>Esc</kbd> pause</div>`;
     // Touch and mouse: tapping the prompt starts the event, the MAP button opens the map.
     this.el.querySelector('.hz-prompt').addEventListener('click', () => { if (this.hz.prompt && this.hz.promptCooldown <= 0) this.hz.onEvent(this.hz.prompt); });
     this.el.querySelector('.hz-mapbtn').addEventListener('click', () => { this.hz.requestMap = true; });
     this.el.querySelector('.hz-guide button').addEventListener('click', () => this.hz.skipGuide());
+    this.promptHtml = null; this.turn = null; this.quiet = undefined; this.sizeIn = 0; this.size = null;   // new elements: nothing written to them yet
     const q = (s) => this.el.querySelector(s);
     this.q = {
       region: q('.hz-region'), road: q('.hz-road'), capRegion: q('.hz-capregion'), capRoad: q('.hz-caproad'), level: q('.hz-level b'), xp: q('.hz-xpbar i'), money: q('.hz-money'),
@@ -87,34 +96,34 @@ export class HorizonHUD {
   update(dt) {
     const hz = this.hz, car = hz.car, W = hz.world;
     const q = this.q;
-    const kmh = Math.round(car.speed * 3.6);
-    q.speed.textContent = kmh;
-    q.bar.style.width = `${Math.min(100, (car.speed / car.stats.maxSpeed) * 100)}%`;
+    setText(q.speed, speedNum(car.speed * 3.6));
+    setFill(q.bar, car.speed / car.stats.maxSpeed);
 
     this.regionTimer -= dt;
     if (this.regionTimer <= 0) {
       this.regionTimer = 0.5;
       const reg = W.regionAt(car.pos.x, car.pos.z);
-      q.region.textContent = q.capRegion.textContent = reg.name;
+      setText(q.region, reg.name); setText(q.capRegion, reg.name);
       const s = W.samples[car.trackIdx];
       const onRoad = Math.abs(W.lateral(car.pos, car.trackIdx)) < s.hw + 3;
-      q.road.textContent = q.capRoad.textContent = onRoad ? W.roadOf(car.trackIdx).name : (car.offroad ? 'off-road' : '');
+      const roadName = onRoad ? W.roadOf(car.trackIdx).name : (car.offroad ? 'off-road' : '');
+      setText(q.road, roadName); setText(q.capRoad, roadName);
       const lv = levelForXp(hz.prog.xp);
-      q.level.textContent = lv.level;
-      q.xp.style.width = `${Math.round((lv.into / lv.need) * 100)}%`;
-      q.xptext.textContent = `${Math.round(lv.into).toLocaleString()} / ${lv.need.toLocaleString()} XP to level ${lv.level + 1}`;
-      q.money.textContent = `${Math.round(hz.profile.money).toLocaleString()} cr`;
+      setText(q.level, lv.level);
+      setFill(q.xp, lv.into / lv.need);
+      setText(q.xptext, `${Math.round(lv.into).toLocaleString()} / ${lv.need.toLocaleString()} XP to level ${lv.level + 1}`);
+      setText(q.money, `${Math.round(hz.profile.money).toLocaleString()} cr`);
       // the guide banner
       const g = hz.guideText();
-      q.guide.classList.toggle('hidden', !g);
-      if (g && q.guideTitle.textContent !== g.title) { q.guideTitle.textContent = g.title; q.guideText.textContent = g.text; }
+      setClass(q.guide, 'hidden', !g);
+      if (g) { setText(q.guideTitle, g.title); setText(q.guideText, g.text); }
     }
     // a "+N cr" pop beside the wallet whenever money comes in
     const money = Math.round(hz.profile.money);
     if (this.lastMoney !== undefined && money > this.lastMoney) {
       q.gain.textContent = `+${(money - this.lastMoney).toLocaleString()} cr → wallet`;
       q.gain.classList.remove('pop'); void q.gain.offsetWidth; q.gain.classList.add('pop');
-      q.money.textContent = `${money.toLocaleString()} cr`;
+      setText(q.money, `${money.toLocaleString()} cr`);
     }
     this.lastMoney = money;
 
@@ -132,55 +141,137 @@ export class HorizonHUD {
       const fmt = (d) => d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${Math.round(d / 10) * 10} m`;
       const g = hz.routeGuide();
       const total = hz.route ? hz.route.length : Math.hypot(hz.waypoint.x - car.pos.x, hz.waypoint.z - car.pos.z);
-      q.wp.classList.remove('hidden');
+      setClass(q.wp, 'hidden', false);
       const turn = g ? g.turn : 'ahead';
-      q.wpTurn.className = `turn t-${turn}`;
-      q.wpTurn.textContent = { left: '↰', right: '↱', ahead: '↑', back: '↶', arrive: '◎' }[turn];
-      q.wpInstr.textContent = g ? (g.dist > 0 && turn !== 'back' ? `${g.text} · ${fmt(g.dist)}` : g.text) : 'Head to the waypoint';
-      q.wpDist.textContent = fmt(total);
-      q.wpName.textContent = hz.waypoint.kind === 'custom' ? 'Waypoint' : hz.waypoint.name;
-    } else q.wp.classList.add('hidden');
+      if (this.turn !== turn) { this.turn = turn; q.wpTurn.className = `turn t-${turn}`; setText(q.wpTurn, TURN_GLYPH[turn]); }
+      setText(q.wpInstr, g ? (g.dist > 0 && turn !== 'back' ? `${g.text} · ${fmt(g.dist)}` : g.text) : 'Head to the waypoint');
+      setText(q.wpDist, fmt(total));
+      setText(q.wpName, hz.waypoint.kind === 'custom' ? 'Waypoint' : hz.waypoint.name);
+    } else setClass(q.wp, 'hidden', true);
 
     // Prompt at an event ring, a championship venue or a garage pad
     if (hz.prompt) {
       const e = hz.prompt;
-      q.prompt.classList.remove('hidden');
+      setClass(q.prompt, 'hidden', false);
       // on a touch screen the prompt itself is the button
       const touch = document.body.classList.contains('touch-ui');
       const key = touch ? '<kbd class="tap">Tap</kbd>' : '<kbd>Enter</kbd>';
       let html;
-      if (e.kind === 'garage') html = e.type === 'dealer' ? `${key} Browse cars at <b>${e.name}</b> · buy and drive away`
-        : e.type === 'tuning' ? `${key} Upgrade your car at <b>${e.name}</b>`
-        : `${key} Open the garage at <b>${e.name}</b> · switch car, paint, upgrade`;
+      if (e.kind === 'garage') html = e.type === 'dealer' ? `${key} Browse cars at <b>${esc(e.name)}</b> · buy and drive away`
+        : e.type === 'tuning' ? `${key} Upgrade your car at <b>${esc(e.name)}</b>`
+        : `${key} Open the garage at <b>${esc(e.name)}</b> · switch car, paint, upgrade`;
       else if (e.kind === 'series') {
         const st = hz.seriesStatus(e.series);
-        html = st.locked ? `🔒 <b>${e.name}</b> · ${st.text.replace('Locked: ', '')} <span class="meta">(${touch ? 'tap' : 'Enter'} for details)</span>`
-          : `${key} <b>${e.name}</b> · ${st.text}${st.next ? ` · next: ${st.nextName || ''}` : ''}`;
-      } else html = `${key} Start <b>${e.name}</b> · ${e.track.kind === 'stage' ? 'point-to-point stage' : `${e.laps} laps`} · ${e.ai} rivals${hz.prog.events[e.id] ? ` · best P${hz.prog.events[e.id]}` : ''}`;
-      if (q.prompt.innerHTML !== html) q.prompt.innerHTML = html;
-    } else q.prompt.classList.add('hidden');
-    this.el.classList.toggle('has-prompt', !!hz.prompt);
-    this.el.classList.toggle('has-zone', !!this.live || q.msg.classList.contains('show'));
+        html = st.locked ? `Locked: <b>${esc(e.name)}</b> · ${esc(st.text.replace('Locked: ', ''))} <span class="meta">(${touch ? 'tap' : 'Enter'} for details)</span>`
+          : `${key} <b>${esc(e.name)}</b> · ${esc(st.text)}${st.next ? ` · next: ${esc(st.nextName || '')}` : ''}`;
+      } else html = `${key} Start <b>${esc(e.name)}</b> · ${e.track.kind === 'stage' ? 'point-to-point stage' : `${e.laps} laps`} · ${e.ai} rivals${hz.prog.events[e.id] ? ` · best P${esc(hz.prog.events[e.id])}` : ''}`;
+      if (this.promptHtml !== html) { this.promptHtml = html; q.prompt.innerHTML = html; }
+    } else setClass(q.prompt, 'hidden', true);
+    setClass(this.el, 'has-prompt', hz.prompt);
+    setClass(this.el, 'has-zone', this.live || this.msgTimer > 0);
 
     // Live zone score
-    if (this.live) { q.live.classList.remove('hidden'); q.liveLabel.textContent = this.live.label; q.liveScore.textContent = this.live.value; }
-    else q.live.classList.add('hidden');
+    setClass(q.live, 'hidden', !this.live);
+    if (this.live) { setText(q.liveLabel, this.live.label); setText(q.liveScore, this.live.value); }
 
     if (this.msgTimer > 0) { this.msgTimer -= dt; if (this.msgTimer <= 0) q.msg.classList.remove('show'); }
 
-    this._drawRadar(car);
+    this._drawRadar(car, dt);
+  }
+
+  /**
+   * The ground, buildings and roads around the player, drawn north-up once into an offscreen
+   * canvas and then only turned and moved each frame. It is drawn again when the car nears its
+   * edge or the zoom has changed by a few per cent: every few seconds instead of every frame,
+   * which was the most expensive thing the open world did on the main thread.
+   */
+  _groundLayer(car, sc, reach, dpr) {
+    const L = this.ground || (this.ground = { canvas: document.createElement('canvas'), x: 1e9, z: 1e9, sc: 0, dpr: 0, half: 0 });
+    const slack = L.half - reach;
+    const fits = L.dpr === dpr && Math.abs(car.pos.x - L.x) < slack && Math.abs(car.pos.z - L.z) < slack && sc / L.sc < 1.12 && sc / L.sc > 0.88;
+    if (fits) return L;
+    const W = this.hz.world;
+    // look ahead: centre the layer a little in front of the car
+    const ahead = Math.min(LAYER_MARGIN * 0.6, car.speed * 1.5);
+    const X = car.pos.x + Math.sin(car.heading) * ahead, Z = car.pos.z + Math.cos(car.heading) * ahead;
+    const half = reach * 1.12 + LAYER_MARGIN, px = Math.min(1600, Math.ceil(half * 2 * sc * dpr));
+    if (L.canvas.width !== px) L.canvas.width = L.canvas.height = px;
+    const ctx = L.canvas.getContext('2d');
+    const k = px / (half * 2);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = 'rgb(38,104,168)'; ctx.fillRect(0, 0, px, px);
+    ctx.setTransform(k, 0, 0, k, px / 2 - X * k, px / 2 - Z * k);
+    ctx.drawImage(this.terrain, -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
+    if (Math.abs(X - CITY.cx) < 700 + half && Math.abs(Z - CITY.cz) < 700 + half) {
+      ctx.fillStyle = '#a9adb8';
+      for (const b of W.buildings) {
+        if (Math.abs(b.x - X) > half || Math.abs(b.z - Z) > half) continue;
+        ctx.save(); ctx.translate(b.x, b.z); ctx.rotate(-b.rot);
+        ctx.fillRect(-b.hw, -b.hd, b.w, b.d);
+        ctx.restore();
+      }
+    }
+    drawPropFootprints(ctx, W.props, { x0: X - half, z0: Z - half, x1: X + half, z1: Z + half }, sc);
+    // roads from the grid cells in reach, one path per class
+    const cell = W.cell, paths = {};
+    const x0 = Math.floor((X - half) / cell), x1 = Math.floor((X + half) / cell), z0 = Math.floor((Z - half) / cell), z1 = Math.floor((Z + half) / cell);
+    for (let cx = x0; cx <= x1; cx++) for (let cz = z0; cz <= z1; cz++) {
+      const list = W.grid.list(cx, cz);
+      for (let n = 0; n < list.length; n++) {
+        const i = list[n], s = W.samples[i];
+        if (s.li % 2) continue;
+        const road = W.roads[s.road], j = W.roadWrap(road, i + 2);
+        if (j < 0) continue;
+        const path = paths[road.kind] || (paths[road.kind] = new Path2D()), q = W.samples[j].p;
+        path.moveTo(s.p.x, s.p.z); path.lineTo(q.x, q.z);
+      }
+    }
+    ctx.lineCap = 'round';
+    for (const casing of [true, false]) for (const kind of RADAR_KINDS) {
+      if (!paths[kind]) continue;
+      const st = ROAD_STYLE[kind];
+      const wpx = Math.max(st.min * 1.2, RADAR_ROAD_W[kind] * sc);
+      ctx.lineWidth = (casing ? wpx + 2.4 : wpx) / sc;
+      ctx.strokeStyle = casing ? st.casing : st.fill;
+      ctx.stroke(paths[kind]);
+    }
+    Object.assign(L, { x: X, z: Z, sc, dpr, half });
+    return L;
+  }
+
+  /** The GPS route near the car as one path, made again when the route or the area changes. */
+  _routePath(car, reach) {
+    const idx = this.hz.routeIdx;
+    if (!idx || idx.length < 2) return null;
+    const P = this.routeCache || (this.routeCache = {});
+    if (P.idx === idx && Math.abs(P.x - car.pos.x) < 60 && Math.abs(P.z - car.pos.z) < 60 && P.reach >= reach) return P.path;
+    const S = this.hz.world.samples, lim = reach * 1.3 + 60, path = new Path2D();
+    let pen = false;
+    for (let n = 0; n < idx.length; n++) {
+      const p = S[idx[n]].p;
+      if (Math.abs(p.x - car.pos.x) > lim || Math.abs(p.z - car.pos.z) > lim) { pen = false; continue; }
+      if (pen) path.lineTo(p.x, p.z); else { path.moveTo(p.x, p.z); pen = true; }
+    }
+    P.idx = idx; P.x = car.pos.x; P.z = car.pos.z; P.reach = reach * 1.15; P.path = path;
+    return path;
   }
 
   /** GTA-style radar: heading-up terrain, roads by class, the GPS route, and markers clamped to the edge. */
-  _drawRadar(car) {
+  _drawRadar(car, dt = 1 / 60) {
     const c = this.q.radar, hz = this.hz, W = hz.world;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const cw = c.clientWidth || 210, ch = c.clientHeight || 210;
-    if (c.width !== Math.round(cw * dpr) || c.height !== Math.round(ch * dpr)) { c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr); }
+    // reading the canvas's size forces a layout: only every half second
+    this.sizeIn = (this.sizeIn ?? 0) - dt;
+    if (this.sizeIn <= 0) {
+      this.sizeIn = 0.5;
+      const d = Math.min(window.devicePixelRatio || 1, 2), w = c.clientWidth || 210, h = c.clientHeight || 210;
+      if (!this.size || this.size.d !== d || this.size.w !== w || this.size.h !== h) { this.size = { d, w, h }; c.width = Math.round(w * d); c.height = Math.round(h * d); }
+    }
+    const { d: dpr, w: cw, h: ch } = this.size;
     const ctx = c.getContext('2d');
     if (!this.terrain) this.terrain = terrainLayer(W);
     // zoom out with speed so there is time to read the junction coming up
-    this.radarSpan = (this.radarSpan || RADAR_NEAR) + ((RADAR_NEAR + (RADAR_FAR - RADAR_NEAR) * Math.min(1, car.speed / 55)) - (this.radarSpan || RADAR_NEAR)) * 0.04;
+    const span0 = this.radarSpan || RADAR_NEAR, want = RADAR_NEAR + (RADAR_FAR - RADAR_NEAR) * Math.min(1, car.speed / 55);
+    this.radarSpan = span0 + (want - span0) * (1 - Math.exp(-dt * 2.45));
     const sc = ch / this.radarSpan;
     // round radar: the car sits well below the middle, so about twice as much road shows ahead
     // as behind (1.38 R ahead, 0.62 R behind)
@@ -193,63 +284,17 @@ export class HorizonHUD {
     ctx.clearRect(0, 0, cw, ch);
     ctx.save();
     ctx.beginPath(); ctx.arc(cw / 2, ch / 2, R, 0, Math.PI * 2); ctx.clip();
-    ctx.fillStyle = 'rgb(38,104,168)'; ctx.fillRect(0, 0, cw, ch);
     // world layer
+    const reach = R * 1.4 / sc;      // the furthest the ring is from the car
+    const L = this._groundLayer(car, sc, reach, dpr);
     ctx.save();
     ctx.translate(cx, cy); ctx.rotate(th); ctx.scale(sc, sc); ctx.translate(-car.pos.x, -car.pos.z);
-    ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(this.terrain, -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
-    const reach = this.radarSpan * 0.95;
-    if (Math.abs(car.pos.x - CITY.cx) < 900 && Math.abs(car.pos.z - CITY.cz) < 900) {
-      for (const b of W.buildings) {
-        if (Math.abs(b.x - car.pos.x) > reach || Math.abs(b.z - car.pos.z) > reach) continue;
-        ctx.save(); ctx.translate(b.x, b.z); ctx.rotate(-b.rot);
-        ctx.fillStyle = '#a9adb8'; ctx.fillRect(-b.hw, -b.hd, b.w, b.d);
-        ctx.restore();
-      }
-    }
-    drawPropFootprints(ctx, W.props, { x0: car.pos.x - reach, z0: car.pos.z - reach, x1: car.pos.x + reach, z1: car.pos.z + reach }, sc);
-    // roads from the grid cells in reach, batched by class
-    const cell = W.cell, CR = Math.ceil(reach / cell);
-    const gx = Math.floor(car.pos.x / cell), gz = Math.floor(car.pos.z / cell);
-    const segs = Object.fromEntries(RADAR_KINDS.map(k => [k, []]));
-    for (let dx = -CR; dx <= CR; dx++) for (let dz = -CR; dz <= CR; dz++) {
-      const list = W.grid.get(`${gx + dx},${gz + dz}`);
-      if (!list) continue;
-      for (const i of list) {
-        const s = W.samples[i];
-        if (s.li % 2) continue;
-        const road = W.roads[s.road];
-        const j = W.roadWrap(road, i + 2);
-        if (j < 0) continue;
-        segs[road.kind].push(s.p, W.samples[j].p);
-      }
-    }
-    ctx.lineCap = 'round';
-    for (const pass of ['casing', 'fill']) for (const kind of RADAR_KINDS) {
-      const list = segs[kind];
-      if (!list.length) continue;
-      const st = ROAD_STYLE[kind];
-      const wpx = Math.max(st.min * 1.2, { highway: 20, road: 14, street: 13, lane: 10, dirt: 9 }[kind] * sc);
-      ctx.lineWidth = (pass === 'casing' ? wpx + 2.4 : wpx) / sc;
-      ctx.strokeStyle = pass === 'casing' ? st.casing : st.fill;
-      ctx.beginPath();
-      for (let k = 0; k < list.length; k += 2) { ctx.moveTo(list[k].x, list[k].z); ctx.lineTo(list[k + 1].x, list[k + 1].z); }
-      ctx.stroke();
-    }
-    // GPS route
-    if (hz.routeIdx && hz.routeIdx.length > 1) {
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      let pen = false;
-      for (const i of hz.routeIdx) {
-        const p = W.samples[i].p;
-        const near = Math.abs(p.x - car.pos.x) < reach * 1.3 && Math.abs(p.z - car.pos.z) < reach * 1.3;
-        if (!near) { pen = false; continue; }
-        if (pen) ctx.lineTo(p.x, p.z); else { ctx.moveTo(p.x, p.z); pen = true; }
-      }
-      ctx.strokeStyle = 'rgba(30,8,48,0.7)'; ctx.lineWidth = 8.5 / sc; ctx.stroke();
-      ctx.strokeStyle = ROUTE_COLOR; ctx.lineWidth = 5.5 / sc; ctx.stroke();
+    ctx.drawImage(L.canvas, L.x - L.half, L.z - L.half, L.half * 2, L.half * 2);
+    const route = this._routePath(car, reach);
+    if (route) {
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(30,8,48,0.7)'; ctx.lineWidth = 8.5 / sc; ctx.stroke(route);
+      ctx.strokeStyle = ROUTE_COLOR; ctx.lineWidth = 5.5 / sc; ctx.stroke(route);
     }
     ctx.restore();
 
@@ -258,8 +303,9 @@ export class HorizonHUD {
     const inside = (p, m = 0) => Math.hypot(p.x - cw / 2, p.y - ch / 2) < R - m;
     for (const b of W.boards) {
       if (!hz.boardMeshes.has(b.id)) continue;
+      if (Math.abs(b.x - car.pos.x) > reach || Math.abs(b.z - car.pos.z) > reach) continue;
       const p = toR(b.x, b.z);
-      if (inside(p, 4)) drawMarkerIcon(ctx, p.x, p.y, b, {}, 5);
+      if (inside(p, 4)) stampMarker(ctx, p.x, p.y, b, {}, 5, dpr);
     }
     for (const t of hz.traffic.cars) {
       const p = toR(t.pos.x, t.pos.z);
@@ -268,13 +314,14 @@ export class HorizonHUD {
       ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
     }
     for (const m of W.markers) {
+      if (Math.abs(m.x - car.pos.x) > this.radarSpan * 1.6 || Math.abs(m.z - car.pos.z) > this.radarSpan * 1.6) continue;
       const p = toR(m.x, m.z);
       const done = m.kind === 'event' ? !!hz.prog.events[m.id] : false;
-      if (inside(p, 6)) drawMarkerIcon(ctx, p.x, p.y, m, { done, locked: m.kind !== 'hub' && !hz.prog.discovered.includes(m.id) }, 7.5);
+      if (inside(p, 6)) stampMarker(ctx, p.x, p.y, m, { done, locked: m.kind !== 'hub' && !hz.prog.discovered.includes(m.id) }, 7.5, dpr);
       else if (m.kind === 'event' || m.kind === 'hub' || m.kind === 'series' || m.kind === 'garage') {
         // nearby events peek in at the edge, like the games' radar blips
         const d = Math.hypot(m.x - car.pos.x, m.z - car.pos.z);
-        if (d < this.radarSpan * 1.6) { const e = this._edge(cx, cy, p, inset); ctx.globalAlpha = 0.75; drawMarkerIcon(ctx, e.x, e.y, m, {}, 5.5); ctx.globalAlpha = 1; }
+        if (d < this.radarSpan * 1.6) { const e = this._edge(cx, cy, p, inset); ctx.globalAlpha = 0.75; stampMarker(ctx, e.x, e.y, m, {}, 5.5, dpr); ctx.globalAlpha = 1; }
       }
     }
     // waypoint: pin, or clamped to the edge with its distance

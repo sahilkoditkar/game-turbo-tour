@@ -169,6 +169,8 @@ export class DriftFx {
 
   /** @param {import('./car.js').Car[]} cars */
   update(cars, dt) {
+    // the renderer clears the ranges when it uploads; if it has not drawn for a while (paused), don't let them pile up
+    for (const a of [this.skidPos, this.skidAlpha]) if (a.updateRanges.length > 400) a.clearUpdateRanges();
     for (const car of cars) this._updateCar(car, dt);
     this._updatePuffs(dt);
   }
@@ -227,8 +229,9 @@ export class DriftFx {
     this.segHead = (i + 1) % this.maxSegs;
     this.segCount = Math.min(this.maxSegs, (this.segCount || 0) + 1);
     this.skids.geometry.setDrawRange(0, this.segCount * 6);
-    this.skidPos.needsUpdate = true;
-    this.skidAlpha.needsUpdate = true;
+    // upload only the new quad, not the whole ring (100 KB for every segment laid)
+    this.skidPos.addUpdateRange(b * 3, 12); this.skidPos.needsUpdate = true;
+    this.skidAlpha.addUpdateRange(b, 4); this.skidAlpha.needsUpdate = true;
   }
 
   _spawnPuff(car, x, z, k, rubber) {
@@ -256,6 +259,7 @@ export class DriftFx {
   _updatePuffs(dt) {
     const pos = this.puffPos.array, S = this.puffSize.array, A = this.puffAlpha.array;
     let any = false;
+    const damp = Math.exp(-2.2 * dt);
     for (let i = 0; i < this.maxPuffs; i++) {
       const p = this.puffs[i];
       if (p.life <= 0) continue;
@@ -263,7 +267,6 @@ export class DriftFx {
       p.age += dt;
       if (p.age >= p.life) { p.life = 0; A[i] = 0; continue; }
       const t = p.age / p.life;
-      const damp = Math.exp(-2.2 * dt);
       p.vx *= damp; p.vz *= damp; p.vy = p.vy * damp + 0.4 * dt;
       pos[i * 3] += p.vx * dt; pos[i * 3 + 1] += p.vy * dt; pos[i * 3 + 2] += p.vz * dt;
       S[i] = p.s0 + (p.s1 - p.s0) * Math.sqrt(t);
