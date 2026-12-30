@@ -7,6 +7,7 @@ import { Loading, paint } from './loading.js';
 import { disposeCarMesh } from './carmodels.js';
 import { cameraPrefs, VIEWS } from './scenekit.js';
 import { setupRenderer } from './look.js';
+import { setFinish, drawViews } from './post.js';
 import { studioEnvironment, studioFloor, mirrorImage } from './studio.js';
 import { TIERS, LEVELS, guessLevel, gpuName, Governor } from './quality.js';
 import { setUnits, speedUnit } from './format.js';
@@ -157,6 +158,7 @@ class App {
     root.classList.toggle('calm', calm);
     root.classList.toggle('contrast', s.contrast);
     if (s.quality !== 'auto') this.governor.reset();
+    setFinish(this.renderer, this.level() === 'high');
     this._applyResolution();
     this.dirty = true;
   }
@@ -343,7 +345,7 @@ class App {
       const wide = window.innerWidth > 900, tall = !wide && window.innerHeight > window.innerWidth;
       this.idle.camera.position.set(wide ? 2.4 : 0, 2.1 + Math.sin(this.idle.t * 0.3) * (cameraPrefs.calm ? 0 : 0.2), wide ? 8.4 : 13);
       this.idle.camera.lookAt(wide ? -1.9 : 0, tall ? -2.4 : 0.55, 0);
-      this.renderer.render(this.idle.scene, this.idle.camera);
+      drawViews(this.renderer, [{ scene: this.idle.scene, camera: this.idle.camera, x: 0, y: 0, w: window.innerWidth, h: window.innerHeight }]);
     }
     this.input.endFrame();
     this._meter(now, performance.now() - t0);

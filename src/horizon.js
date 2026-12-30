@@ -9,6 +9,8 @@ import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
 import { buildSky, buildBackdrop } from './sky.js';
 import { addGroundAttributes, groundMaterial, roadMaterial, blockMaterial, addDetail } from './ground.js';
+import { facadeMaterial, facadeUV } from './facade.js';
+import { drawViews } from './post.js';
 import { seaMesh } from './water.js';
 import { vegetationMesh, vegetationSteps, hasGrass, wind } from './nature.js';
 import { substeps, MAX_FRAME } from './step.js';
@@ -575,7 +577,7 @@ export class Horizon {
 
     // Trees, then bushes and boulders (denser near the roads, where they frame the view)
     const region = W.regionAt(x0, z0).id;
-    const density = { forest: 0.0011, grass: 0.00022, alpine: 0.00035, coast: 0.00026, desert: 0.00014, city: 0 }[region] || 0;
+    const density = { forest: this.quality === 'high' ? 0.0016 : 0.0011, grass: 0.00028, alpine: 0.0004, coast: 0.0003, desert: 0.00016, city: 0 }[region] || 0;
     const biome = { forest: 'forest', grass: 'meadow', alpine: 'alpine', coast: 'coast', desert: 'desert' }[region];
     if (density > 0 && biome && coastDist(x0, z0) > -CHUNK) {
       const spot = (count, clearance, scale) => {
@@ -633,34 +635,24 @@ export class Horizon {
   _buildCityLots(chunk, x0, z0) {
     const W = this.world;
     if (!this.facadeMats) {
-      this.facadeMats = [0x9aa4b4, 0x6f8aa8, 0xb9ad98, 0x7c7f88].map(c => new THREE.MeshStandardMaterial({ map: makeFacadeTexture(c), roughness: 0.55, metalness: 0.15 }));
-      // the outskirts: corrugated warehouses and brick shopfronts
-      this.warehouseMats = [0x8e9aa3, 0x6d7f74, 0xa58b6a].map(c => new THREE.MeshStandardMaterial({ map: makeWarehouseTexture(c), roughness: 0.7, metalness: 0.25 }));
-      this.shopMats = [0x9a5a44, 0xb9a27e, 0x7a6e66].map(c => new THREE.MeshStandardMaterial({ map: makeShopTexture(c), roughness: 0.8, metalness: 0.05 }));
-      this.roofMat = new THREE.MeshStandardMaterial({ color: 0x4a4d55, roughness: 1 });
-      for (const m of [...this.facadeMats, ...this.warehouseMats, ...this.shopMats, this.roofMat]) m.userData.shared = true;   // reused by every city chunk
+      this.facadeMats = { office: facadeMaterial('office'), shop: facadeMaterial('shop'), warehouse: facadeMaterial('shed') };
+      this.roofMat = addDetail(new THREE.MeshStandardMaterial({ color: 0x77787a, roughness: 1 }), { mix: [0, 0.6, 0.4], amount: 0.5 });
+      this.plantMat = new THREE.MeshStandardMaterial({ color: 0xa8abae, roughness: 0.6, metalness: 0.3 });   // machines on the roofs
+      for (const m of [...Object.values(this.facadeMats), this.roofMat, this.plantMat]) m.userData.shared = true;   // reused by every city chunk
     }
     const holder = new THREE.Group();   // merged per material below: one draw call per facade
     for (const b of W.buildings) {
       if (Math.abs(b.x - x0) > CHUNK / 2 || Math.abs(b.z - z0) > CHUNK / 2) continue;
       const { w, d, h } = b;
       const geo = new THREE.BoxGeometry(w, h, d);
-      const uv = geo.attributes.uv;
-      for (let v = 0; v < uv.count; v++) {
-        const face = Math.floor(v / 4);
-        const su = face < 2 ? d : face < 4 ? w : w, sv = face < 2 ? h : face < 4 ? d : h;
-        // office facades repeat a 4 m × 3.6 m window bay; outskirts walls take their texture
-        // once over the full height (a shopfront at street level), every 10 m along
-        if (b.style === 'office' || !b.style) uv.setXY(v, uv.getX(v) * su / 4, uv.getY(v) * sv / 3.6);
-        else uv.setXY(v, uv.getX(v) * su / 10, uv.getY(v) * (face < 2 || face > 3 ? 1 : sv / 10));
-      }
-      const mats = b.style === 'warehouse' ? this.warehouseMats : b.style === 'shop' ? this.shopMats : this.facadeMats;
-      const facade = mats[Math.floor(b.mat * mats.length)];
+      const style = this.facadeMats[b.style] ? b.style : 'office', facade = this.facadeMats[style], seed = Math.floor(b.mat * 997);
+      facadeUV(geo, w, h, d, style === 'warehouse' ? 'shed' : style, seed);
       const m = new THREE.Mesh(geo, [facade, facade, this.roofMat, this.roofMat, facade, facade]);
       const gy = W.terrainHeight(b.x, b.z);
       m.position.set(b.x, gy + h / 2 - 0.4, b.z);
       m.rotation.y = b.rot;
       holder.add(m);
+      this._roof(m, w, d, h, style, seed);
       chunk.buildings.push(b);
     }
     mergeByMaterial(chunk.group, holder);
@@ -677,6 +669,19 @@ export class Horizon {
     }
     const park = vegetationMesh([['park', trees, 'trees']], this.highQ);
     if (park) chunk.group.add(park);
+  }
+
+  /** The edge round a flat roof and what stands on it (children of the building `m`). */
+  _roof(m, w, d, h, style, seed) {
+    const add = (sx, sy, sz, x, y, z, mat) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); o.position.set(x, h / 2 + y, z); m.add(o); };
+    const t = 0.4, up = style === 'office' ? 1.1 : 0.7, r = (k) => ((seed * (k * 2 + 7) * 13) % 101) / 101;
+    for (const s of [-1, 1]) { add(w + t, up, t, 0, up / 2 - 0.3, s * d / 2, this.roofMat); add(t, up, d + t, s * w / 2, up / 2 - 0.3, 0, this.roofMat); }
+    if (style === 'office') {
+      add(w * (0.25 + r(1) * 0.2), 3.2, d * (0.25 + r(2) * 0.2), (r(3) - 0.5) * w * 0.35, 1.6, (r(4) - 0.5) * d * 0.35, this.roofMat);
+      if (h > 40) add(0.25, 9 + r(5) * 8, 0.25, (r(3) - 0.5) * w * 0.35, 7, (r(4) - 0.5) * d * 0.35, this.plantMat);
+    }
+    const n = style === 'warehouse' ? 4 : 3;
+    for (let i = 0; i < n; i++) add(1.8 + r(i + 6) * 1.6, 1.2, 1.6, (r(i + 10) - 0.5) * w * 0.7, 0.6, (r(i + 14) - 0.5) * d * 0.7, this.plantMat);
   }
 
   // ------------------------------------------------------------ Game loop
@@ -1099,9 +1104,7 @@ export class Horizon {
 
   render() {
     const r = this.renderer;
-    r.setScissorTest(false);
-    r.setViewport(0, 0, this.viewport.w, this.viewport.h);
-    r.render(this.scene, this.camera);
+    drawViews(r, [{ scene: this.scene, camera: this.camera, x: 0, y: 0, w: this.viewport.w, h: this.viewport.h }]);
   }
 
   dispose() {
@@ -1115,9 +1118,7 @@ export class Horizon {
     // materials shared between chunks are only reachable through loaded chunks: free them
     // directly in case none of the chunks that use them is loaded now
     this.propKit.dispose();
-    for (const m of [...(this.facadeMats || []), ...(this.warehouseMats || []), ...(this.shopMats || []), this.roofMat]) {
-      if (m) { m.map?.dispose(); m.dispose(); }
-    }
+    for (const m of [...Object.values(this.facadeMats || {}), this.roofMat, this.plantMat]) m?.dispose();
     releaseShadowTextures(this.renderer);
   }
 }
@@ -1205,8 +1206,8 @@ function disposeGroup(root, all = false) {
 
 /** Ground colour at a point from the region blend, height (snow) and a little noise. */
 const C = {
-  grass: new THREE.Color(0x5b7d36), grassAlt: new THREE.Color(0x4b6d2d), forest: new THREE.Color(0x40602a), desert: new THREE.Color(0xc99f67), desertAlt: new THREE.Color(0xb27f50),
-  rock: new THREE.Color(0x85827c), snow: new THREE.Color(0xe6ecf3), city: new THREE.Color(0x7b7a76), sand: new THREE.Color(0xd3c096), seabed: new THREE.Color(0x4b6b62), coast: new THREE.Color(0x6a8740), scree: new THREE.Color(0x6e7452),
+  grass: new THREE.Color(0x6c9340), grassAlt: new THREE.Color(0x5a8236), forest: new THREE.Color(0x537838), desert: new THREE.Color(0xc99f67), desertAlt: new THREE.Color(0xb27f50),
+  rock: new THREE.Color(0x85827c), snow: new THREE.Color(0xe6ecf3), city: new THREE.Color(0x96948e), sand: new THREE.Color(0xd3c096), seabed: new THREE.Color(0x4b6b62), coast: new THREE.Color(0x7b9c4a), scree: new THREE.Color(0x6e7452),
 };
 const tmpC = new THREE.Color();
 /** Ground colour at a point and, in `cover`, the shares of [grass, sand, rock, snow] for the ground shader. */
@@ -1222,7 +1223,8 @@ function groundColor(W, x, z, h, out, cover) {
   add(C.city, w.city);
   add(C.coast, w.coast);
   cover[0] = w.grass + w.forest + w.coast + w.alpine * green * (1 - snow); cover[1] = w.desert;
-  cover[2] = w.city + w.alpine * (1 - green) * (1 - snow); cover[3] = w.alpine * snow;
+  cover[2] = w.alpine * (1 - green) * (1 - snow);   // the city is paved
+  cover[3] = w.alpine * snow;
   // beaches all round the island (rocky under the mountains), sea bed beyond
   const cd = coastDist(x, z);
   const beach = 1 - smoothstep(25, 120, cd);
@@ -1298,61 +1300,6 @@ function makeBoardTexture() {
   ctx.fillText('XP', 256, 150);
   ctx.font = '700 44px Arial'; ctx.fillText('BONUS BOARD', 256, 262);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.userData.shared = true;
-  return t;
-}
-
-/** Corrugated metal siding with a big loading door every so often. */
-function makeWarehouseTexture(baseHex) {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-  const ctx = c.getContext('2d');
-  const b = new THREE.Color(baseHex);
-  ctx.fillStyle = `rgb(${b.r * 255 | 0},${b.g * 255 | 0},${b.b * 255 | 0})`; ctx.fillRect(0, 0, 64, 64);
-  for (let x = 0; x < 64; x += 4) { ctx.fillStyle = 'rgba(0,0,0,0.14)'; ctx.fillRect(x, 0, 1, 64); ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(x + 2, 0, 1, 64); }
-  ctx.fillStyle = 'rgba(40,44,50,0.9)'; ctx.fillRect(18, 34, 28, 30);              // loading door
-  ctx.fillStyle = 'rgba(255,255,255,0.15)'; for (let y = 36; y < 64; y += 4) ctx.fillRect(18, y, 28, 1);
-  ctx.fillStyle = 'rgba(255,200,60,0.85)'; ctx.fillRect(0, 30, 64, 2);             // safety stripe
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.userData.shared = true;
-  return t;
-}
-
-/** Brick with a lit shopfront and an awning on the ground floor. */
-function makeShopTexture(baseHex) {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-  const ctx = c.getContext('2d');
-  const b = new THREE.Color(baseHex);
-  ctx.fillStyle = `rgb(${b.r * 255 | 0},${b.g * 255 | 0},${b.b * 255 | 0})`; ctx.fillRect(0, 0, 64, 64);
-  ctx.fillStyle = 'rgba(0,0,0,0.12)';
-  for (let y = 0; y < 64; y += 4) { ctx.fillRect(0, y, 64, 1); for (let x = (y / 4) % 2 ? 0 : 4; x < 64; x += 8) ctx.fillRect(x, y, 1, 4); }
-  ctx.fillStyle = 'rgba(255,236,190,0.9)'; ctx.fillRect(4, 40, 56, 22);             // shop window
-  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(30, 40, 3, 22);
-  const awning = ['#d1453b', '#2f7fb5', '#3a9a5b'][Math.floor(Math.random() * 3)];
-  ctx.fillStyle = awning; ctx.fillRect(0, 34, 64, 6);
-  ctx.fillStyle = 'rgba(30,40,60,0.85)'; for (const x of [10, 38]) ctx.fillRect(x, 10, 14, 12);   // upstairs windows
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.userData.shared = true;
-  return t;
-}
-
-function makeFacadeTexture(baseHex) {
-  const c = document.createElement('canvas'); c.width = 64; c.height = 64;
-  const ctx = c.getContext('2d');
-  const b = new THREE.Color(baseHex);
-  ctx.fillStyle = `rgb(${b.r * 255 | 0},${b.g * 255 | 0},${b.b * 255 | 0})`; ctx.fillRect(0, 0, 64, 64);
-  for (let y = 4; y < 64; y += 16) for (let x = 4; x < 64; x += 16) {
-    const lit = Math.random() < 0.18;
-    ctx.fillStyle = lit ? 'rgba(255,240,200,0.9)' : 'rgba(30,40,60,0.85)';
-    ctx.fillRect(x, y, 8, 9);
-    ctx.fillStyle = 'rgba(255,255,255,0.25)'; ctx.fillRect(x, y, 8, 2);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.userData.shared = true;
   return t;
 }
 

@@ -8,6 +8,7 @@ import { HUD } from './hud.js';
 import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
 import { wind } from './nature.js';
+import { drawViews } from './post.js';
 import { buildSky, buildBackdrop } from './sky.js';
 import { substeps, MAX_FRAME } from './step.js';
 import { fmtTime, fmtDelta } from './format.js';
@@ -497,14 +498,7 @@ export class Race {
 
   render() {
     const r = this.renderer;
-    r.setScissorTest(true);
-    this.viewports.forEach((v, i) => {
-      r.setViewport(v.x, v.y, v.w, v.h);
-      r.setScissor(v.x, v.y, v.w, v.h);
-      // hide the driver's own car body? no – third person, keep it.
-      r.render(this.scene, this.cameras[i]);
-    });
-    r.setScissorTest(false);
+    drawViews(r, this.viewports.map((v, i) => ({ scene: this.scene, camera: this.cameras[i], x: v.x, y: v.y, w: v.w, h: v.h })));
   }
 
   setPaused(p) { this.paused = p; if (p) this.audio.stopEngines(); else this._setupAudio(); }

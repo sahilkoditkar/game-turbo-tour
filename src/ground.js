@@ -32,8 +32,8 @@ function patch(mat, key, uniforms, p) {
   return mat;
 }
 
-/** Which kinds of ground a vertex is: shares of grass, sand or gravel, rock, snow (they add up to about 1). */
-export const COVER = { grass: [1, 0, 0, 0], sand: [0, 1, 0, 0], rock: [0, 0, 1, 0], snow: [0, 0, 0, 1] };
+/** Which kinds of ground a vertex is: shares of grass, sand or gravel, rock, snow. What is missing to 1 is paved. */
+export const COVER = { grass: [1, 0, 0, 0], sand: [0, 1, 0, 0], rock: [0, 0, 1, 0], snow: [0, 0, 0, 1], paved: [0, 0, 0, 0] };
 
 /**
  * Add what the ground shader needs to a terrain geometry.
@@ -73,6 +73,7 @@ export function groundMaterial({ rock = 0x85807a, near = 26, far = 80, stripes =
     vec2 q = vGround.xz;
     vec4 a = texture2D(uDetail, q * 0.19), b = texture2D(uDetail, q.yx * vec2(0.041, -0.041) + 0.37), m = texture2D(uDetail, q * 0.0047);
     vec4 cov = vCover;
+    float paved = smoothstep(0.35, 0.75, 1.0 - dot(cov, vec4(1.0)));
     float patchy = m.a * 0.62 + b.a * 0.38;
     // bare rock on banks and cliffs, with a ragged edge
     gRock = smoothstep(0.84, 0.68, vUp + (b.b - 0.5) * 0.22) * (1.0 - cov.y * 0.6);
@@ -94,6 +95,12 @@ export function groundMaterial({ rock = 0x85807a, near = 26, far = 80, stripes =
     gFine = fa;
     c *= mix(1.0, fa * 2.0, 0.92) * mix(1.0, fb * 2.0, 0.62);
     c = mix(c, c * vec3(0.86, 0.95, 1.1), cov.w * (1.0 - fb) * 0.7);          // blue in the snow's hollows
+    // city squares and yards: big slabs with dark joints and old stains
+    vec2 slab = vec2(q.x + 1.5 * mod(floor(q.y / 3.0), 2.0), q.y) / 3.0, sw = fwidth(slab) + 1e-4, sf = abs(fract(slab) - 0.5);
+    float joint = max(clamp((sf.x - 0.488) / sw.x + 0.5, 0.0, 1.0), clamp((sf.y - 0.488) / sw.y + 0.5, 0.0, 1.0)) * (1.0 - smoothstep(0.15, 0.5, max(sw.x, sw.y)));
+    float tone = fract(sin(dot(floor(slab), vec2(12.9898, 78.233))) * 43758.5453);
+    vec3 pv = diffuseColor.rgb * (0.80 + 0.34 * patchy) * mix(0.93 + 0.14 * tone, 1.0, smoothstep(0.3, 1.0, max(sw.x, sw.y))) * mix(1.0, a.g * 2.0, 0.22) * (1.0 - 0.42 * joint);
+    c = mix(c, pv, paved); gFine = mix(gFine, 0.5, paved);
     diffuseColor.rgb = c;
   }`,
     normal: `
@@ -164,7 +171,7 @@ export function roadMaterial({ color = 0x58585b, width = 12, lanes = 2, centre =
     float polish = exp(-pow((lx - 0.82) / 0.36, 2.0));
     c *= 1.0 - 0.12 * polish - 0.10 * exp(-lx * lx * 5.0);
     if (uRoad.w > 0.5) { float off = (x / uRoad.x - 0.5 + 0.2 * sin(y * 0.011) * sin(y * 0.0047 + 1.0)) * 4.4; c *= 1.0 - 0.36 * exp(-off * off) * (0.7 + 0.6 * mid.a); }
-    c *= mix(1.0, t.a, 0.55);                                                              // cracks
+    c *= mix(1.0, t.a, 0.38);                                                              // cracks
     rRough = 0.93 - 0.14 * polish - 0.1 * (s.r - 0.5);
     float dusty = smoothstep(0.7, 0.0, edge + (mid.a - 0.5) * 0.9);
     c = mix(c, uDust * (0.3 + mid.g), dusty * 0.55);
@@ -185,7 +192,7 @@ export function roadMaterial({ color = 0x58585b, width = 12, lanes = 2, centre =
   ` : '') + (wet ? /* glsl */`
     float pool = smoothstep(0.42, 0.72, big.a * 0.6 + mid.a * 0.4) * uDash.z;
     c *= mix(0.62, 0.36, pool);
-    rRough = mix(rRough * 0.46, 0.05, pool); rBump = mix(0.7, 0.03, pool);
+    rRough = mix(rRough * 0.46, 0.05, pool); rBump = mix(0.28, 0.02, pool);
   ` : '')) + `
     diffuseColor.rgb = c;
   }`,

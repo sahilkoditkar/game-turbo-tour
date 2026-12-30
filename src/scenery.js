@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { addVegetation, hasGrass } from './nature.js';
 import { mergeByMaterial } from './carkit.js';
+import { facadeMaterial, facadeUV } from './facade.js';
 import { addGroundAttributes, groundMaterial, loopCycle, COVER } from './ground.js';
 import { bayMesh } from './water.js';
 
@@ -32,7 +33,7 @@ export function buildScenery(track, quality = 'high') {
   const hAt = (x, z) => track.terrainHeight(x, z);
   const tp = terrainGeo.attributes.position, tint = new Float32Array(tp.count * 3);
   const colA = new THREE.Color(th.ground), colB = new THREE.Color(th.groundAlt), sand = new THREE.Color(0xcdb98a), col = new THREE.Color();
-  const cycle = track.open ? 48 : loopCycle(track.length), kind = COVER[{ desert: 'sand', alpine: 'snow', city: 'rock' }[track.def.theme] || 'grass'];
+  const cycle = track.open ? 48 : loopCycle(track.length), kind = COVER[{ desert: 'sand', alpine: 'snow', city: 'paved' }[track.def.theme] || 'grass'];
   for (let i = 0; i < tp.count; i++) tp.setY(i, hAt(tp.getX(i) + cx, tp.getZ(i) + cz));
   terrainGeo.computeVertexNormals();
   const NM = terrainGeo.attributes.normal;
@@ -177,40 +178,31 @@ export function buildScenery(track, quality = 'high') {
 const NEON = [0xff2d95, 0x00e5ff, 0xb46bff, 0xff8a00, 0x39ff88];
 
 /**
- * Night towers: dark blue-violet blocks with bright windows in three palettes, neon strips
- * round the roof line and up a corner, and neon signs. The strips and signs skip tone
- * mapping so they stay vivid, and are merged into one mesh per colour. The towers are
- * merged into one mesh per window palette: each tower's colour is in its vertices and its
- * window repeat in its texture coordinates, so they share three materials.
+ * Night towers: dark blocks with lit rooms (see facade.js), neon strips round the roof line and
+ * up a corner, and neon signs. The strips and signs skip tone mapping so they stay vivid, and
+ * are merged into one mesh per colour; all the towers are one mesh.
  */
 function addBuildings(g, boxes, rand) {
-  const winTex = [makeWindowTexture('warm'), makeWindowTexture('cool'), makeWindowTexture('mixed')];
-  for (const t of winTex) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  const towerMats = winTex.map(tex => new THREE.MeshStandardMaterial({ vertexColors: true, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 1.1, roughness: 0.45, metalness: 0.25 }));
-  const towers = winTex.map(() => []);
-  const neonMats = NEON.map(c => new THREE.MeshBasicMaterial({ color: c, toneMapped: false }));
+  const towerMat = facadeMaterial('office', { night: true }), roofMat = new THREE.MeshStandardMaterial({ color: 0x1a1c24, roughness: 1 });
+  const towers = [], roofs = [];
+  const neonMats = NEON.map(c => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.7), toneMapped: false }));
   const glowHolder = new THREE.Group();
   const strip = (w, h, d, x, y, z, ci) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), neonMats[ci]); m.position.set(x, y, z); glowHolder.add(m); };
   for (const bx of boxes) {
-    const k = Math.floor(rand() * winTex.length);
-    const ru = Math.max(1, Math.round(bx.w / 4)), rv = Math.max(1, Math.round(bx.h / 4));
-    const c = new THREE.Color().setHSL(0.64 + bx.hue * 0.1, 0.45, 0.07 + rand() * 0.05);
     const y0 = bx.y || 0;
-    const box = new THREE.BoxGeometry(bx.w, bx.h + 4, bx.d);
+    const box = facadeUV(new THREE.BoxGeometry(bx.w, bx.h + 4, bx.d), bx.w, bx.h + 4, bx.d, 'office', Math.floor(rand() * 997));
     box.translate(bx.x, y0 + bx.h / 2 - 2, bx.z);
-    const uv = box.attributes.uv;
-    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * ru, uv.getY(i) * rv);   // the window repeat, baked in
-    const col = new Float32Array(uv.count * 3);
-    for (let i = 0; i < uv.count; i++) col.set([c.r, c.g, c.b], i * 3);
-    box.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    towers[k].push(box);
-    const ci = Math.floor(rand() * NEON.length), top = y0 + bx.h + 2;
+    towers.push(box);
+    const hut = new THREE.BoxGeometry(bx.w * 0.4, 3, bx.d * 0.35), lid = new THREE.BoxGeometry(bx.w + 0.5, 1, bx.d + 0.5);
+    hut.translate(bx.x + (bx.hue - 0.5) * bx.w * 0.4, y0 + bx.h + 1.5, bx.z); lid.translate(bx.x, y0 + bx.h - 0.2, bx.z);
+    roofs.push(hut, lid);
+    const ci = Math.floor(rand() * NEON.length), top = y0 + bx.h + 0.5;
     if (rand() < 0.6) {   // neon outline round the roof
-      const t = 0.35;
-      strip(bx.w + t, t, t, bx.x, top, bx.z + bx.d / 2, ci);
-      strip(bx.w + t, t, t, bx.x, top, bx.z - bx.d / 2, ci);
-      strip(t, t, bx.d + t, bx.x + bx.w / 2, top, bx.z, ci);
-      strip(t, t, bx.d + t, bx.x - bx.w / 2, top, bx.z, ci);
+      const t = 0.5;
+      strip(bx.w + 1.4, t, t, bx.x, top, bx.z + bx.d / 2 + 0.45, ci);
+      strip(bx.w + 1.4, t, t, bx.x, top, bx.z - bx.d / 2 - 0.45, ci);
+      strip(t, t, bx.d + 1.4, bx.x + bx.w / 2 + 0.45, top, bx.z, ci);
+      strip(t, t, bx.d + 1.4, bx.x - bx.w / 2 - 0.45, top, bx.z, ci);
     }
     if (rand() < 0.3) {   // a strip up one corner
       const sx = rand() < 0.5 ? 1 : -1, sz = rand() < 0.5 ? 1 : -1;
@@ -224,7 +216,7 @@ function addBuildings(g, boxes, rand) {
       else strip(0.3, sh, sw, bx.x + sgn * off, sy, bx.z, (ci + 1) % NEON.length);
     }
   }
-  towers.forEach((list, k) => { if (list.length) g.add(new THREE.Mesh(concatGeometries(list), towerMats[k])); });
+  if (towers.length) g.add(new THREE.Mesh(concatGeometries(towers), towerMat), new THREE.Mesh(concatGeometries(roofs), roofMat));
   mergeByMaterial(glowHolder);
   glowHolder.traverse(o => { if (o.isMesh) o.castShadow = false; });
   g.add(glowHolder);
@@ -341,27 +333,6 @@ function buildGrandstand(th, rand) {
     post.position.set(x, 5, 12); g.add(post);
   }
   return g;
-}
-
-/** Lit windows on a dark facade; palette 'warm', 'cool' or 'mixed'. */
-function makeWindowTexture(palette = 'warm') {
-  const c = document.createElement('canvas');
-  c.width = 32; c.height = 32;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, 32, 32);
-  const pick = () => {
-    const r = Math.random();
-    if (palette === 'warm') return `rgb(255,${190 + Math.random() * 60 | 0},${110 + Math.random() * 80 | 0})`;
-    if (palette === 'cool') return r < 0.8 ? `rgb(${170 + Math.random() * 60 | 0},${225 + Math.random() * 30 | 0},255)` : 'rgb(255,240,210)';
-    return r < 0.5 ? 'rgb(255,214,150)' : r < 0.75 ? 'rgb(140,230,255)' : r < 0.9 ? 'rgb(255,120,200)' : 'rgb(200,160,255)';
-  };
-  for (let y = 0; y < 32; y += 8) for (let x = 0; x < 32; x += 8) {
-    if (Math.random() < 0.5) { ctx.fillStyle = pick(); ctx.fillRect(x + 2, y + 2, 4, 4); }
-  }
-  const tex = new THREE.CanvasTexture(c);
-  tex.magFilter = THREE.NearestFilter;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 function makeBoardTexture(rand) {

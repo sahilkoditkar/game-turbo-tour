@@ -7,6 +7,9 @@ import * as THREE from 'three';
 import { buildCarMesh, disposeCarMesh } from './carmodels.js';
 import { releaseShadowTextures } from './scenekit.js';
 import { studioEnvironment, mirrorImage, studioFloor } from './studio.js';
+import { drawViews } from './post.js';
+
+const TMP2 = new THREE.Vector2();
 
 const THEMES = {
   dealer: {   // night showroom: glossy dark floor, cool white light, the city through the glass
@@ -50,13 +53,19 @@ export class GarageStage {
     const fill = new THREE.DirectionalLight(0x9fc0ff, 0.6); fill.position.set(6, 2, 3); scene.add(fill);
 
     // the floor takes only a little of the reflection map: at full strength its light panels show as glare blobs
-    const floor = this._mesh(new THREE.CircleGeometry(60, 72), this._mat({ color: T.floor, roughness: T.floorRough, metalness: T.floorMetal, envMapIntensity: 0.15 }));
+    const floor = this._mesh(new THREE.RingGeometry(3.6, 60, 96), this._mat({ color: T.floor, roughness: 0.95, metalness: 0 }));
     floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
     // the turntable: a low disc with a glowing ring in the venue's colour; the car rides on it
     this.table = new THREE.Group();
-    const disc = this._mesh(new THREE.CylinderGeometry(3.7, 3.9, 0.14, 64), this._mat({ color: T.disc, roughness: 0.25, metalness: 0.6 }));
-    disc.position.y = 0.07; disc.receiveShadow = true;
-    this.table.add(disc);
+    const rim_ = this._mesh(new THREE.CylinderGeometry(3.7, 3.9, 0.14, 64, 1, true), this._mat({ color: T.disc, roughness: 0.35, metalness: 0.6 }));
+    rim_.position.y = 0.07;
+    // its top is polished: you see the car's mirror image through it, over a dark pit
+    const top = studioFloor({ color: new THREE.Color(T.disc).multiplyScalar(0.5), radius: 3.7, mirror: 0.24, roughness: 0.95 });
+    this.owned.push(top.geometry, top.material);
+    top.position.y = 0.14;
+    const pit = this._mesh(new THREE.CircleGeometry(4, 48), this._mat({ color: 0x07080a, roughness: 1 }));
+    pit.rotation.x = -Math.PI / 2; pit.position.y = -2;
+    this.table.add(rim_, top, pit);
     // a few marks on the disc so you can see it turn
     const mark = this._mat({ color: T.accent, emissive: T.accent, emissiveIntensity: 0.9 });
     for (let i = 0; i < 12; i++) {
@@ -203,8 +212,8 @@ export class GarageStage {
       this.meshes.set(key, m);
     }
     const sameShape = this.current && this.current.userData.key.split(':')[0] === shape;
-    if (this.current) this.pivot.remove(this.current);
-    this.pivot.add(m);
+    this.pivot.clear();
+    this.pivot.add(m, m.userData.twin || (m.userData.twin = mirrorImage(m)));
     this.current = m;
     if (!sameShape) this.pop = 0;   // a new car drops in; a repaint just swaps
   }
@@ -243,7 +252,8 @@ export class GarageStage {
   render() {
     const r = this.renderer, exp = r.toneMappingExposure;
     r.toneMappingExposure = this.theme.exposure;
-    r.render(this.scene, this.camera);
+    const size = r.getSize(TMP2);
+    drawViews(r, [{ scene: this.scene, camera: this.camera, x: 0, y: 0, w: size.x, h: size.y }]);
     r.toneMappingExposure = exp;
   }
 

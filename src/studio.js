@@ -62,11 +62,11 @@ export function studioFloor({ color = 0x15171d, radius = 30, mirror = 0.2, rough
     sh.fragmentShader = 'varying vec2 vFloor;\n' + sh.fragmentShader
       .replace('#include <color_fragment>', `#include <color_fragment>
   float fr = length(vFloor);
-  diffuseColor.a = mix(diffuseColor.a, 1.0, smoothstep(3.6, 5.2, fr));`)
+  diffuseColor.a = mix(diffuseColor.a, 1.0, smoothstep(${(radius > 5 ? 3.6 : 9).toFixed(1)}, ${(radius > 5 ? 5.2 : 10).toFixed(1)}, fr));`)
       // the light boxes would show as glare on the floor: leave it a sheen
       .replace('#include <lights_fragment_maps>', '#include <lights_fragment_maps>\n  radiance *= 0.08; iblIrradiance *= 0.5;');
   };
-  mat.customProgramCacheKey = () => 'studio-floor';
+  mat.customProgramCacheKey = () => 'studio-floor' + (radius > 5);
   const floor = new THREE.Mesh(new THREE.CircleGeometry(radius, 72), mat);
   floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; floor.renderOrder = 1;
   return floor;

@@ -14,7 +14,7 @@ export const wind = { value: 0 };
 let MAT = null;
 function material() {
   if (MAT) return MAT;
-  MAT = shared(new THREE.MeshStandardMaterial({ vertexColors: true, map: leafAtlas(), alphaTest: 0.38, side: THREE.DoubleSide, roughness: 1, metalness: 0 }));
+  MAT = shared(new THREE.MeshStandardMaterial({ vertexColors: true, map: leafAtlas(), alphaTest: 0.38, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1, metalness: 0 }));
   MAT.onBeforeCompile = (sh) => {
     sh.uniforms.uWind = wind;
     sh.vertexShader = 'uniform float uWind;\n' + SRGB_TO_LINEAR_GLSL + sh.vertexShader
@@ -219,8 +219,8 @@ function tuft(seed, color, h = 0.62, w = 0.62) {
 /** Species geometries, built on first use. */
 const SPECIES = {};
 const BUILD = {
-  spirePine: () => fir(2, 0x4f6f40, 0x7f9a55, { h: 14.5, w: 2.7, tiers: 11, per: 5 }),
-  stackPine: () => fir(3, 0x47663f, 0x72904f, { h: 11.5, w: 3.5, tiers: 9, per: 6, bare: 1.1 }),
+  spirePine: () => fir(2, 0x658947, 0xa2be5f, { h: 14.5, w: 2.7, tiers: 11, per: 5 }),
+  stackPine: () => fir(3, 0x5a7e46, 0x91b258, { h: 11.5, w: 3.5, tiers: 9, per: 6, bare: 1.1 }),
   snowPine: () => fir(4, 0x6d8272, 0xe9eff2, { h: 12.5, w: 3.0, tiers: 10, per: 6, bare: 1.1 }),
   oak: () => broadTree(11, 0x6d8439, 0xa3b752, { spread: 1.12, cards: 44 }),
   birch: () => broadTree(15, 0x8a9a45, 0xc0c768, { trunk: 0xc9c4b8, h: 1.18, spread: 0.72, cards: 34 }),

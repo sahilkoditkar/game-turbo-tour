@@ -73,9 +73,10 @@ export function paintShader(mat, { flake = 0.5 } = {}) {
       normal = normalize(normal + r * 0.34 * k);
       diffuseColor.rgb *= 1.0 + r.x * 0.5 * k;
     }
+    diffuseColor.rgb = max(mix(vec3(dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))), diffuseColor.rgb, 1.14), 0.0);   // the lacquer's own white shine pales the colour: start richer
   }
   #include <lights_physical_fragment>`);
-    addGloss(sh);
+    addGloss(sh, 1.3, 1.4);
   };
   mat.customProgramCacheKey = () => 'paint' + flake.toFixed(2);
   return mat;
