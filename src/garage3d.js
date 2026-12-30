@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { buildCarMesh, disposeCarMesh } from './carmodels.js';
 import { releaseShadowTextures } from './scenekit.js';
+import { studioEnvironment, mirrorImage, studioFloor } from './studio.js';
 
 const THEMES = {
   dealer: {   // night showroom: glossy dark floor, cool white light, the city through the glass
@@ -70,20 +71,9 @@ export class GarageStage {
     scene.add(this.table);
     this['_room_' + this.type](scene, T);
 
-    // reflections for the paint: a soft room with a few light panels
-    const pm = new THREE.PMREMGenerator(renderer);
-    const env = new THREE.Scene();
-    env.add(new THREE.Mesh(new THREE.SphereGeometry(30, 16, 8), new THREE.MeshBasicMaterial({ color: T.envBg, side: THREE.BackSide })));
-    for (const [x, y, z] of [[10, 12, 6], [-8, 10, -6], [0, 14, -10], [12, 3, -8]]) {
-      const l = new THREE.Mesh(new THREE.BoxGeometry(8, 1, 14), new THREE.MeshBasicMaterial({ color: 0xffffff }));
-      l.position.set(x, y, z); l.lookAt(0, 0, 0); env.add(l);
-    }
-    const g = new THREE.Mesh(new THREE.CircleGeometry(30, 16), new THREE.MeshBasicMaterial({ color: 0x1a1c20 })); g.rotation.x = -Math.PI / 2; g.position.y = -1; env.add(g);
-    this.envRT = pm.fromScene(env, 0.03);   // a render target: free it with dispose() on the target, not its texture
-    this.envTex = this.envRT.texture;
-    scene.environment = this.envTex;
-    env.traverse(o => { if (o.isMesh) { o.geometry.dispose(); o.material.dispose(); } });
-    pm.dispose();
+    // reflections for the paint: light boxes in a room of the venue's colour
+    this.envRT = studioEnvironment(renderer, { wall: T.envBg, floor: T.floor, accent: T.accent });   // a render target: free it with dispose() on the target, not its texture
+    scene.environment = this.envRT.texture;
 
     this.camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
     this.pitch = 0.2; this.dist = 11.5;

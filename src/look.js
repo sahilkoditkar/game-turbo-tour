@@ -12,7 +12,7 @@ vec3 CustomToneMapping( vec3 color ) {
   float p = max( color.r, max( color.g, color.b ) );
   float q = p < KNEE ? p : KNEE + ( 1.0 - KNEE ) * ( 1.0 - exp( ( KNEE - p ) / ( 1.0 - KNEE ) ) );
   color *= q / max( p, 1e-4 );
-  color = mix( color, vec3( q ), 1.0 - 1.0 / ( 0.16 * max( p - q, 0.0 ) + 1.0 ) );   // glare goes white
+  color = mix( color, vec3( q ), 1.0 - 1.0 / ( 0.09 * max( p - q, 0.0 ) + 1.0 ) );   // glare goes white
   color = mix( color, color * color * ( 3.0 - 2.0 * color ), 0.22 );                 // a little contrast
   return clamp( color, 0.0, 1.0 );
 }`);

@@ -7,6 +7,7 @@ import { Loading, paint } from './loading.js';
 import { disposeCarMesh } from './carmodels.js';
 import { cameraPrefs, VIEWS } from './scenekit.js';
 import { setupRenderer } from './look.js';
+import { studioEnvironment, studioFloor, mirrorImage } from './studio.js';
 import { TIERS, LEVELS, guessLevel, gpuName, Governor } from './quality.js';
 import { setUnits, speedUnit } from './format.js';
 import { cleanGhost } from './save.js';
@@ -189,34 +190,24 @@ class App {
   _buildIdleScene() {
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x0b0d12);
-    scene.fog = new THREE.Fog(0x0b0d12, 18, 45);
-    scene.add(new THREE.HemisphereLight(0x8ab4ff, 0x1a1c24, 1.6));
-    const key = new THREE.SpotLight(0xffffff, 260, 40, 0.42, 0.6, 1.6); key.position.set(2, 11, 4); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); scene.add(key); scene.add(key.target);
-    const rim = new THREE.DirectionalLight(0xff5a1f, 2.5); rim.position.set(-6, 3, -6); scene.add(rim);
-    const fill = new THREE.DirectionalLight(0x4a7dff, 1.2); fill.position.set(6, 2, -4); scene.add(fill);
-    const floor = new THREE.Mesh(new THREE.CircleGeometry(30, 48), new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 0.7, metalness: 0.2, envMapIntensity: 0.35 }));
-    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(3.6, 3.8, 0.12, 48), new THREE.MeshStandardMaterial({ color: 0x1f2230, roughness: 0.3, metalness: 0.6 }));
-    disc.position.y = 0.06; disc.receiveShadow = true; scene.add(disc);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(3.7, 0.04, 8, 64), new THREE.MeshStandardMaterial({ color: 0xff5a1f, emissive: 0xff5a1f, emissiveIntensity: 2 }));
-    ring.rotation.x = Math.PI / 2; ring.position.y = 0.13; scene.add(ring);
-    // simple reflections for the paint
-    const pm = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(30, 12, 8), new THREE.MeshBasicMaterial({ color: 0x2a3140, side: THREE.BackSide })));
-    for (const [x, y, z] of [[10, 12, 6], [-8, 10, -6], [0, 14, -10]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(6, 1, 12), new THREE.MeshBasicMaterial({ color: 0xffffff })); l.position.set(x, y, z); l.lookAt(0, 0, 0); envScene.add(l); }
-    scene.environment = pm.fromScene(envScene, 0.04).texture;
-    pm.dispose();
+    scene.fog = new THREE.Fog(0x0b0d12, 13, 34);
+    scene.add(new THREE.HemisphereLight(0x8ab4ff, 0x1a1c24, 0.3));
+    const key = new THREE.SpotLight(0xfff3e2, 300, 40, 0.46, 0.7, 1.6); key.position.set(2, 11, 4); key.castShadow = true; key.shadow.mapSize.set(1024, 1024); key.shadow.bias = -0.0006; scene.add(key); scene.add(key.target);
+    const rim = new THREE.DirectionalLight(0xff5a1f, 1.6); rim.position.set(-6, 3, -6); scene.add(rim);
+    scene.add(studioFloor({ color: 0x1a1d25 }));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(3.7, 0.022, 8, 96), new THREE.MeshStandardMaterial({ color: 0xff5a1f, emissive: 0xff5a1f, emissiveIntensity: 2.4 }));
+    ring.rotation.x = Math.PI / 2; ring.position.y = 0.012; scene.add(ring);
+    scene.environment = studioEnvironment(this.renderer).texture;   // light boxes for the paint to reflect
     this.idle = { scene, camera: new THREE.PerspectiveCamera(40, 1, 0.1, 100), cars: [], t: 0, pivot: new THREE.Group() };
     scene.add(this.idle.pivot);
-    this.idle.pivot.position.set(0, 0.12, 0);
     this._refreshIdleCars();
     this.onResize();
   }
 
   _refreshIdleCars() {
     if (!this.idle) return;
-    for (const c of this.idle.cars) { this.idle.pivot.remove(c); disposeCarMesh(c); }
+    this.idle.pivot.clear();
+    for (const c of this.idle.cars) disposeCarMesh(c);
     this.idle.cars = [];
     // the model loads asynchronously: if another refresh starts before it lands, only the
     // latest one adds its car (otherwise two calls in a row would stack two cars)
@@ -225,7 +216,7 @@ class App {
       if (token !== this.idle.token) return;
       const car = getCar(this.profile.selected);
       const m = buildCarMesh(car.shape, PLAYER_COLORS[paintOf(this.profile)]);
-      this.idle.pivot.add(m);
+      this.idle.pivot.add(m, mirrorImage(m));
       this.idle.cars.push(m);
     });
   }

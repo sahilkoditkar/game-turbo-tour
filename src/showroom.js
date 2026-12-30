@@ -3,30 +3,25 @@ import * as THREE from 'three';
 import { CARS, PLAYER_COLORS, PAINT_NAMES } from './data.js';
 import { buildCarMesh } from './car.js';
 import { disposeCarMesh } from './carmodels.js';
+import { setupRenderer } from './look.js';
+import { studioEnvironment, studioFloor, mirrorImage } from './studio.js';
 
 const q = new URLSearchParams(location.search);
 if (q.has('shot')) document.body.classList.add('shot');
 const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(Math.min(2, devicePixelRatio));
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+setupRenderer(renderer);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x10131a);
-scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x30343c, 1.1));
-const sun = new THREE.DirectionalLight(0xffffff, 2.4);
-sun.position.set(6, 10, 5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+scene.background = new THREE.Color(0x12151c);
+scene.fog = new THREE.Fog(0x12151c, 14, 38);
+scene.add(new THREE.HemisphereLight(0xcfe0ff, 0x30343c, 0.2));
+const sun = new THREE.DirectionalLight(0xfff4e6, 1.7);
+sun.position.set(4, 10, 5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.01;
 Object.assign(sun.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5 });
 scene.add(sun);
-const rim = new THREE.DirectionalLight(0x9fc0ff, 1.0); rim.position.set(-6, 4, -6); scene.add(rim);
-const floor = new THREE.Mesh(new THREE.CircleGeometry(40, 64), new THREE.MeshStandardMaterial({ color: 0x2a2d34, roughness: 0.6, metalness: 0.1 }));
-floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
-const pm = new THREE.PMREMGenerator(renderer);
-const env = new THREE.Scene();
-env.add(new THREE.Mesh(new THREE.SphereGeometry(30, 16, 8), new THREE.MeshBasicMaterial({ color: 0x3a4152, side: THREE.BackSide })));
-for (const [x, y, z] of [[10, 12, 6], [-8, 10, -6], [0, 14, -10], [12, 3, -8]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(8, 1, 14), new THREE.MeshBasicMaterial({ color: 0xffffff })); l.position.set(x, y, z); l.lookAt(0, 0, 0); env.add(l); }
-const ground = new THREE.Mesh(new THREE.CircleGeometry(30, 16), new THREE.MeshBasicMaterial({ color: 0x1a1c20 })); ground.rotation.x = -Math.PI / 2; ground.position.y = -1; env.add(ground);
-scene.environment = pm.fromScene(env, 0.03).texture;
+scene.add(studioFloor({ color: 0x1b1e25, radius: 60 }));
+scene.environment = studioEnvironment(renderer, { wall: 0x222936 }).texture;
+let twin = null;
 
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
 let yaw = +(q.get('yaw') ?? 0.75), pitch = +(q.get('pitch') ?? 0.22), dist = +(q.get('dist') ?? 9.5);
@@ -35,9 +30,10 @@ let color = q.has('color') ? parseInt(q.get('color'), 16) : PLAYER_COLORS[0];
 let mesh = null;
 
 function show() {
-  if (mesh) { scene.remove(mesh); disposeCarMesh(mesh); }
+  if (mesh) { scene.remove(mesh, twin); disposeCarMesh(mesh); }
   mesh = buildCarMesh(CARS.find(c => c.id === carId)?.shape || carId, color);
-  scene.add(mesh);
+  twin = mirrorImage(mesh);
+  scene.add(mesh, twin);
   const car = CARS.find(c => c.id === carId);
   document.querySelector('#info h1').textContent = car ? car.name : carId;
   document.querySelector('#info p').textContent = car ? car.desc : '';

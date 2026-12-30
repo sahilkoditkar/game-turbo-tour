@@ -9,8 +9,8 @@ const FIXED = ['vendor/three.module.min.js', 'assets/favicon.svg', 'assets/favic
 const CODE = [
   './', 'style.css', 'showroom.html', 'site.webmanifest',
   ...['ai', 'audio', 'batcher', 'car', 'career', 'carkit', 'carmodels', 'crash', 'data', 'dom', 'format', 'fx', 'garage3d', 'grid', 'ground',
-    'horizon', 'horizonhud', 'hud', 'input', 'loading', 'main', 'menunav', 'nature', 'props', 'quality', 'race', 'save', 'scenekit', 'scenery',
-    'settings', 'setup', 'showroom', 'sky', 'step', 'surface', 'track', 'trackart', 'tracks', 'traffic', 'ui', 'widgets', 'world', 'worlddef', 'worldmap',
+    'horizon', 'horizonhud', 'hud', 'input', 'loading', 'look', 'main', 'menunav', 'nature', 'props', 'quality', 'race', 'save', 'scenekit', 'scenery',
+    'settings', 'setup', 'showroom', 'sky', 'step', 'studio', 'surface', 'textures', 'track', 'trackart', 'tracks', 'traffic', 'ui', 'water', 'widgets', 'world', 'worlddef', 'worldmap',
   ].map((m) => `src/${m}.js`),
 ];
 

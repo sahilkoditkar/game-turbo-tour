@@ -72,8 +72,10 @@ export class Loft {
     this.arches = o.arches || [];
     this.dents = o.dents || [];
     this.ka = res(o.ka ?? 6, 3);
-    this.kb = res(o.kb ?? 24, 10);
-    this.n = res(o.n ?? 40, 16);
+    this.kb = res(o.kb ?? 28, 10);
+    this.n = res(o.n ? o.n * 1.5 : 66, 16);
+    this.round = o.round ?? 0.035;     // radius of the edge where the body meets its flat ends
+    this.dome = o.dome || [0, 0];     // how far the back and front ends bulge out
     this.na = res(14, 8);
     this.cache = new Map();
   }
@@ -181,34 +183,45 @@ export class Loft {
   geometry() {
     const zs = this.stations();
     const pos = [], idx = [];
+    // both ends curve in over the last few centimetres instead of stopping at a knife edge
+    const er = Math.min(this.round, (this.z1 - this.z0) * 0.1), steps = er > 0 ? res(5, 2) : 0;
+    const rows = zs.filter((z) => !steps || (z > this.z0 + er && z < this.z1 - er)).map((z) => [z, 0, z]);
+    for (let i = 0; i <= steps && steps; i++) { const t = i / steps * Math.PI / 2, d = er * (1 - Math.cos(t)), k = er * (1 - Math.sin(t)); rows.push([this.z1 - k, d, this.z1 - er]); rows.unshift([this.z0 + k, d, this.z0 + er]); }
     let H = 0;
-    for (const z of zs) {
-      const r = this.ring(z);
+    for (const [z, inset, from] of rows) {
+      // the shape still follows the drawn stations up to the end; the inset shrinks it towards its middle
+      const r = this.ring(inset > 0 ? z : from), ys = r.map((p) => p[1]), y0 = Math.min(...ys), y1 = Math.max(...ys), cy = (y0 + y1) / 2, hw = Math.max(...r.map((p) => p[0]));
+      const kx = 1 - inset / hw, ky = 1 - inset / ((y1 - y0) / 2 || 1);
       H = r.length;
-      for (let j = 0; j < H; j++) pos.push(r[j][0], r[j][1], z);
-      for (let j = H - 2; j >= 1; j--) pos.push(-r[j][0], r[j][1], z);
+      for (let j = 0; j < H; j++) pos.push(r[j][0] * kx, cy + (r[j][1] - cy) * ky, z);
+      for (let j = H - 2; j >= 1; j--) pos.push(-r[j][0] * kx, cy + (r[j][1] - cy) * ky, z);
     }
-    const R = 2 * (H - 1), N = zs.length;
+    const R = 2 * (H - 1), N = rows.length;
     for (let i = 0; i < N - 1; i++) for (let j = 0; j < R; j++) {
       const a = i * R + j, b = (i + 1) * R + j, c = (i + 1) * R + ((j + 1) % R), d = i * R + ((j + 1) % R);
       idx.push(a, d, b, b, d, c);
     }
-    // flat end caps with their own vertices so they stay crisp
-    for (const [ri, dir] of [[0, -1], [N - 1, 1]]) {
-      const base = pos.length / 3;
-      let cx = 0, cy = 0;
-      for (let j = 0; j < R; j++) { const k = (ri * R + j) * 3; pos.push(pos[k], pos[k + 1], pos[k + 2]); cx += pos[k]; cy += pos[k + 1]; }
-      pos.push(cx / R, cy / R, zs[ri]);
-      const c = base + R;
-      for (let j = 0; j < R; j++) {
-        const a = base + j, b = base + ((j + 1) % R);
-        if (dir > 0) idx.push(c, a, b); else idx.push(c, b, a);
-      }
+    // end caps with their own vertices: rings shrinking to the middle, bulging by `dome`
+    const capFrom = pos.length / 3, caps = [];
+    for (const [ri, dir, bulge] of [[0, -1, this.dome[0]], [N - 1, 1, this.dome[1]]]) {
+      const base = pos.length / 3, K = res(5, 3), rim = pos.slice(ri * R * 3, (ri + 1) * R * 3);
+      let cy = 0, hw = 0, hh = 0;
+      for (let j = 0; j < R; j++) cy += rim[j * 3 + 1] / R;
+      for (let j = 0; j < R; j++) { hw = Math.max(hw, Math.abs(rim[j * 3])); hh = Math.max(hh, Math.abs(rim[j * 3 + 1] - cy)); }
+      for (let k = 0; k <= K; k++) { const s = 1 - k / K; for (let j = 0; j < R; j++) pos.push(rim[j * 3] * s, cy + (rim[j * 3 + 1] - cy) * s, rim[j * 3 + 2] + dir * bulge * (1 - s * s)); }
+      for (let k = 0; k < K; k++) for (let j = 0; j < R; j++) { const a = base + k * R + j, b = base + k * R + (j + 1) % R, c = a + R, d = b + R; if (dir > 0) idx.push(a, b, c, b, d, c); else idx.push(a, c, b, b, c, d); }
+      caps.push([base, pos.length / 3, dir, cy, hw, hh, bulge]);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setIndex(idx);
     g.computeVertexNormals();
+    // a flat panel mirrors one spot of the sky all over: shade it as if it were gently curved, like pressed metal
+    const Nn = g.attributes.normal;
+    if (capFrom) for (const [a, b, dir, cy, hw, hh, bulge] of caps) for (let i = a; i < b; i++) {
+      const bx = (0.3 + bulge * 2) * pos[i * 3] / hw, by = (0.26 + bulge * 3) * (pos[i * 3 + 1] - cy) / hh, l = Math.hypot(bx, by, 1);
+      Nn.setXYZ(i, bx / l, by / l, dir / l);
+    }
     return g;
   }
 }
@@ -236,7 +249,7 @@ export function patchGeometry(loft, kind, fn, o = {}) {
   const span = (a0, b0, a1, b1) => { const p = fn(a0, b0), q = fn(a1, b1); return Math.hypot(p[0] - q[0], p[1] - q[1]); };
   const lu = Math.max(span(0, 0, 1, 0), span(0, 1, 1, 1), span(0, 0.5, 1, 0.5)), lv = Math.max(span(0, 0, 0, 1), span(1, 0, 1, 1), span(0.5, 0, 0.5, 1));
   const nu = o.nu ?? clamp(Math.ceil(lu * detail.f / 0.08), 2, 40), nv = o.nv ?? clamp(Math.ceil(lv * detail.f / 0.035), 2, 40);
-  const off = o.off ?? 0.004, mirror = o.mirror ?? (kind === 'side');
+  const off = (o.off ?? 0.004) + 0.0015, mirror = o.mirror ?? (kind === 'side');
   const P = kind === 'side' ? (z, v) => [loft.sideX(z, v), v, z] : (z, v) => [v, loft.topY(z, v), z];
   const pos = [], uv = [];
   for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) {
@@ -442,11 +455,11 @@ export function sharedMaterials() {
     glow: role(new THREE.MeshBasicMaterial({ map: glowTexture(), color: 0xff2412, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }), 'glow'),
     plate: role(S(0xffffff, { transparent: true, roughness: 0.4 }), 'plate'),
     num: role(S(0xffffff, { transparent: true, roughness: 0.4, polygonOffset: true, polygonOffsetFactor: -2 }), 'num'),
-    carbon: P(0x1c1d21, { roughness: 0.4, metalness: 0.4, clearcoatRoughness: 0.35, envMapIntensity: 0.6 }),
+    carbon: P(0x15161a, { roughness: 0.45, metalness: 0.3, clearcoatRoughness: 0.22 }),
     gloss: P(0x0b0b0d, { roughness: 0.2, metalness: 0.3 }),
     trim: S(0x131417, { roughness: 0.75, metalness: 0.1 }),
     grille: S(0x060607, { roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide }),
-    chrome: S(0xeef0f4, { roughness: 0.06, metalness: 1.0 }),
+    chrome: S(0xf2f3f5, { roughness: 0.05, metalness: 1.0 }),
     alu: S(0xc3c7ce, { roughness: 0.22, metalness: 1.0 }),
     brightChrome: S(0xf6f8fb, { roughness: 0.12, metalness: 0.92 }),
     gunmetal: S(0x3a3d44, { roughness: 0.3, metalness: 0.9 }),
@@ -462,8 +475,8 @@ export function sharedMaterials() {
     caliperBlue: S(0x1f4fd1, { roughness: 0.35, metalness: 0.3 }),
     pirelliRed: S(0xe0161b, { roughness: 0.6 }),
     white: S(0xf4f4f2, { roughness: 0.45 }),
-    glass: P(0x0d141b, { roughness: 0.04, metalness: 0.2, envMapIntensity: 1.8 }),
-    lens: P(0x1d2229, { roughness: 0.05, metalness: 0.5, envMapIntensity: 1.6 }),
+    glass: P(0x070a0d, { roughness: 0.03, metalness: 0, clearcoatRoughness: 0.0 }),
+    lens: P(0x23282f, { roughness: 0.12, metalness: 0.75, clearcoatRoughness: 0.0 }),
     lamp: E(0xffffff, 0xeef4ff, 1.6),
     drl: E(0xffffff, 0xf4f8ff, 3.2),
     amber: E(0xffa23a, 0xff8a10, 1.2),
@@ -477,6 +490,17 @@ export function sharedMaterials() {
 }
 
 /* ------------------------------------------------------------ kit */
+
+/** Shade a flat front or rear part as if it were slightly curved, so it catches light like glass or pressed metal. */
+function bendNormals(g, facing) {
+  g.computeBoundingBox();
+  const b = g.boundingBox, P = g.attributes.position, N = g.attributes.normal, hw = Math.max(Math.abs(b.min.x), Math.abs(b.max.x)) || 1, cy = (b.min.y + b.max.y) / 2, hh = (b.max.y - b.min.y) / 2 || 1;
+  for (let i = 0; i < P.count; i++) {
+    if (N.getZ(i) * facing < 0.9) continue;
+    const x = 0.3 * P.getX(i) / hw, y = 0.24 * (P.getY(i) - cy) / hh, l = Math.hypot(x, y, 1);
+    N.setXYZ(i, x / l, y / l, facing / l);
+  }
+}
 
 /** Collects the parts of one car template. Everything is authored in absolute car space (y up from the ground). */
 export class Kit {
@@ -547,6 +571,7 @@ export class Kit {
     const Hs = holes.map(h => (flip ? h.map(([x, y]) => [-x, y]).reverse() : h));
     const g = new THREE.ExtrudeGeometry(toShape(P, Hs), { depth, bevelEnabled: false, curveSegments: 6 });
     if (flip) { g.rotateY(Math.PI); g.translate(0, 0, z - proud + depth); } else g.translate(0, 0, z + proud - depth);
+    bendNormals(g, facing);
     return this.mesh(g, mat);
   }
   /** Same flat part on both sides (outline given for the +x side). */

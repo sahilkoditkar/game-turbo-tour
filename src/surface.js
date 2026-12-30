@@ -41,6 +41,46 @@ export function srgbByte(x) {
   return Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055));
 }
 
+/**
+ * Stronger mirror reflections for lacquer, glass and metal than the scene's general sky light
+ * gives (that is set for soft shade, not for shine). `sh` is the shader of a physical or
+ * standard material being compiled.
+ */
+export function addGloss(sh, coat = 1.7, metal = 1.7) {
+  const chunk = THREE.ShaderChunk.lights_fragment_maps
+    .replace('radiance += getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );', `radiance += mix( 1.0, ${metal.toFixed(2)}, metalnessFactor ) * getIBLRadiance( geometryViewDir, geometryNormal, material.roughness );`)
+    .replace('clearcoatRadiance += getIBLRadiance(', `clearcoatRadiance += ${coat.toFixed(2)} * getIBLRadiance(`);
+  sh.fragmentShader = sh.fragmentShader.replace('#include <lights_fragment_maps>', chunk);
+}
+
+/**
+ * Car paint: pigment under clear lacquer. Metal flakes glint up close, the colour deepens
+ * towards the edges, and the sills are darker, where a real car stands in its own shade.
+ */
+export function paintShader(mat, { flake = 0.5 } = {}) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying vec3 vPaint;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vPaint = position;');
+    sh.fragmentShader = 'varying vec3 vPaint;\n' + sh.fragmentShader.replace('#include <lights_physical_fragment>', /* glsl */`
+  {
+    float facing = clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0);
+    diffuseColor.rgb *= mix(0.5, 1.06, smoothstep(0.0, 0.75, facing));
+    diffuseColor.rgb *= mix(0.5, 1.0, smoothstep(-0.30, 0.10, vPaint.y));
+    float grain = length(fwidth(vPaint)) * 230.0;                     // flakes per pixel
+    if (grain < 1.6) {
+      vec3 cell = floor(vPaint * 230.0);
+      vec3 r = fract(sin(vec3(dot(cell, vec3(12.99, 78.23, 37.72)), dot(cell, vec3(39.35, 11.14, 83.16)), dot(cell, vec3(73.16, 52.24, 9.15)))) * 43758.5453) - 0.5;
+      float k = ${flake.toFixed(2)} * smoothstep(1.6, 0.5, grain);
+      normal = normalize(normal + r * 0.34 * k);
+      diffuseColor.rgb *= 1.0 + r.x * 0.5 * k;
+    }
+  }
+  #include <lights_physical_fragment>`);
+    addGloss(sh);
+  };
+  mat.customProgramCacheKey = () => 'paint' + flake.toFixed(2);
+  return mat;
+}
+
 const MATS = new Map();
 /** The shared material for a fold key (built from the first material seen with it). */
 export function surfaceMaterial(key, like) {
@@ -60,6 +100,7 @@ export function surfaceMaterial(key, like) {
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance = vEmis;')
         .replace('material.clearcoat = clearcoat;', 'material.clearcoat = vSurf.z;')
         .replace('material.clearcoatRoughness = clearcoatRoughness;', 'material.clearcoatRoughness = vSurf.w;');
+    addGloss(sh);
   };
   m.customProgramCacheKey = () => 'surface8:' + (physical ? 'physical' : 'standard');
   m.userData.shared = true;     // one per fold key for the whole game: never freed with a chunk
