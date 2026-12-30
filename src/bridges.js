@@ -17,6 +17,24 @@ function track(p) {
   return { length, at };
 }
 
+/** Masonry: courses of blocks with darker joints, laid in world space so arches and piers line up. */
+export function masonry(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying vec3 vAt;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>\n  vAt = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = 'varying vec3 vAt;\nfloat blockHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\n' + sh.fragmentShader.replace('#include <color_fragment>', /* glsl */`#include <color_fragment>
+  vec3 face = abs(normalize(cross(dFdx(vAt), dFdy(vAt))));
+  vec2 wall = face.y > 0.8 ? vAt.xz : vec2(face.x > face.z ? vAt.z : vAt.x, vAt.y);
+  float course = floor(wall.y / 0.62), along = wall.x / 1.3 + 0.5 * mod(course, 2.0) + 0.22 * blockHash(vec2(course, 3.0));
+  vec2 cell = vec2(floor(along), course), f = vec2(fract(along) * 1.3, fract(wall.y / 0.62) * 0.62), px = fwidth(wall) + 1e-4;
+  float sharp = 1.0 - smoothstep(0.12, 0.5, max(px.x, px.y));            // far away the joints blur into the stone
+  vec2 edge = smoothstep(vec2(0.03), vec2(0.03) + px + 0.02, min(f, vec2(1.3, 0.62) - f));
+  float tone = 0.84 + 0.3 * blockHash(cell);
+  diffuseColor.rgb *= mix(0.93, tone * mix(0.56, 1.0, edge.x * edge.y), sharp);`);
+  };
+  mat.customProgramCacheKey = () => 'masonry';
+  return mat;
+}
+
 export function buildBridge(kit, p) {
   const g = new THREE.Group(), T = track(p), hw = p.hw, m = kit.m, shadow = kit.highQ;
   const place = (geo, mat) => { const o = new THREE.Mesh(geo, mat); o.castShadow = shadow; o.receiveShadow = true; g.add(o); return o; };

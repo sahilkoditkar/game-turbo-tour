@@ -11,7 +11,8 @@ website, so it is hosted directly on GitHub Pages (or any static host).
 
 **Highlights**
 
-- Open-world free roam: a 6 km island with a city, villages, highways and gravel trails
+- Open-world free roam: a 6 km island with a city, villages, highways, gravel trails, three rivers and five lighthouses
+- **The Takeover**: six street crews hold the island. Race them, take their ground, beat their bosses and drive off in their cars
 - 16 circuits (including Silverstone-, Monza- and Spa-inspired layouts) and 4 point-to-point stages
 - 12 cars, from a 1960s roadster, a 90s Japanese GT and V8 muscle to supercars, a hypercar and an F1 car, with upgrades and paint
 - Split-screen 2-player racing on one keyboard or two gamepads
@@ -27,7 +28,10 @@ website, so it is hosted directly on GitHub Pages (or any static host).
   blocks (two stop short at T-junctions), with buildings turned to face their street and seven roads in
   and out. Twenty-eight roads from a four-lane highway ring and the Shoreline Highway round the coast down
   to gravel trails, all joined into one network: every road meets another at a real junction, where
-  both surfaces match across the whole crossing and the markings and kerbs stop at its edge. Outside
+  both surfaces match across the whole crossing and the markings and kerbs stop at its edge. Three
+  rivers run from the hills to the sea, one of them through a lake, under ten bridges: steel arches on
+  the big roads, stone arches in the lanes, timber trestles on the tracks. A lighthouse stands on each
+  of five headlands with its light sweeping round. Outside
   the city the roadsides are lived in: villages, farms with barns, silos and hay bales, forest cabins,
   desert shacks and a water tower, mountain lodges, beach huts and lifeguard towers, gas stations,
   billboards, utility poles, boulders, and green direction signs before every junction. Every circuit and stage
@@ -42,6 +46,13 @@ website, so it is hosted directly on GitHub Pages (or any static host).
   have discovered. Your position and all progress
   save in the browser. Ambient traffic drives the network in its lane, slows for corners, queues behind
   you, turns at junctions and can be hit (or passed closely for a near-miss XP bonus).
+- **The Takeover**: a crew runs each of the six regions, and its colours fly there. Everything you do in a
+  region takes ground from its crew: races, stages, speed traps, drift and speed zones, bonus boards, and
+  what happens on the street. Crew cars pull up beside you, or you pull up to one of
+  theirs in the traffic: press Enter (or tap the prompt) for a **duel** to a finish line down the road. **Cash drops**
+  are a race to a spot on the map before a crew gets there, **runners** carry a crew's money and must be
+  caught, and now and then a pack comes hunting you. Hold a whole region and its **boss** meets you for
+  one race; win and you get the boss's car. The map shows who holds what.
 - **One career, in the world**: Play drops you on the island, and that *is* the career. One wallet
   (shown on every screen and on the HUD, with a "+N cr" pop) collects everything: events, the four
   championships, speed traps, drift zones, bonus boards and level-ups. The championships (Rookie Cup →
@@ -52,12 +63,12 @@ website, so it is hosted directly on GitHub Pages (or any static host).
   and the HUD shows level, XP to the next level and the wallet.
 - **Garages you drive to**, each one a 3D room with your car on a turntable (drag to turn it, scroll
   or pinch to zoom, ← → to change car): the **Turbo Motors** dealership on Grand Avenue is a glass
-  showroom with all twelve cars, where you try them in any of twelve colours and buy; **Festival HQ**,
-  next to the festival start, is your own garage (switch between the cars you own, paint each one,
+  showroom with all twelve cars, where you try them in any of sixteen colours and buy; the **Home Garage**,
+  where you start, is your own (switch between the cars you own, paint each one,
   upgrade); **Red Mesa Tuning** and **Shoreline Tuning** upgrade the car you drive in. Drive onto a
-  garage's pad and press Enter; you leave in whatever car you picked, with no trip back to a menu. All of them show on the map and radar, unlock fast travel once discovered (Festival HQ from
+  garage's pad and press Enter; you leave in whatever car you picked, with no trip back to a menu. All of them show on the map and radar, unlock fast travel once discovered (the Home Garage from
   the start), and the map's **Nearest garage** button (G) routes you to the closest one. Pause → Go to
-  garage fast-travels to Festival HQ. New players get a short guided first drive.
+  garage fast-travels to the Home Garage. New players get a short guided first drive.
   Quick Race, Split Screen and Time Trial are the **Arcade: all cars unlocked, no rewards**.
 
 - Sixteen circuits with elevation: eight original themed tracks (club circuit, coast, harbour,
@@ -69,13 +80,13 @@ website, so it is hosted directly on GitHub Pages (or any static host).
   desert dune crossing and a narrow forest rally stage. Single run from start to finish, with
   elevation, varying width, a finish gantry and barriers at both ends.
 - Twelve cars, each modelled on a real car's dimensions and signature details: a Jaguar
-  E-Type-style roadster (the starter), a Supra Mk4-style 90s GT, a '67 Mustang-style fastback, a
+  E-Type-style roadster, a Supra Mk4-style 90s GT (the starter), a '67 Mustang-style fastback, a
   Camaro SS-style pony car, a GR Yaris Rally1-style gravel car, an Audi quattro S1-style Group B
   car, a Viper GTS-style V10 coupe, a Huracán-style supercar, an NSX-style mid-engine coupe, an
-  F50-style V12 supercar, a McLaren F1-style central-seat hypercar and a 2022-rules F1 car. Bodies
-  are smooth procedural lofts with real wheel-arch openings, surface-hugging lights, glass and
-  liveries, and wheels with brake discs and calipers. Race cars carry per-car numbers and livery
-  colours. Open `showroom.html` to inspect every car up close.
+  F50-style V12 supercar, a McLaren F1-style central-seat hypercar and a 2022-rules F1 car. Every
+  body is one smooth surface drawn from the car's own side view and plan, with real wheel-arch
+  openings, flush glass and lights, and wheels with brake discs and calipers. Each has a factory
+  colour; race cars carry numbers and liveries. Open `showroom.html` to inspect every car up close.
 - Arcade driving model with a grip-limited bicycle steering model, off-road grip loss (the
   rally car barely cares), slope gravity and barrier collisions.
 - **Crashes with real impulse physics** (`src/crash.js`): every car is a box with its own mass and
@@ -93,9 +104,9 @@ website, so it is hosted directly on GitHub Pages (or any static host).
 - **Split-screen multiplayer**: two players on one keyboard (WASD vs arrow keys) or two gamepads.
   The screen splits left/right on wide displays and top/bottom on tall ones. Computers and tablets
   only: phones don't offer it, since each half would be too small to drive by.
-- Championships have points standings and prize money; Turbo Motors sells eleven cars (the Retro 62
-  Roadster is your starter), with four upgrade lines and twelve paints, kept per car (a respray at
-  Festival HQ costs 250 cr). Progress is saved in the browser (`localStorage`).
+- Championships have points standings and prize money; Turbo Motors sells eleven cars (you start in the
+  Raiden RZ; the Retro 62 Roadster is the cheapest buy, at 3,500 cr), with four upgrade lines and sixteen
+  paints, kept per car (a respray in the Home Garage costs 250 cr). Progress is saved in the browser (`localStorage`).
 - Quick Race and Time Trial modes with adjustable laps, opponent count and AI difficulty
   (Easy, Medium, Hard, or **Dynamic**, where the AI measures its time gap to you continuously and
   paces itself around you: a couple of drivers just ahead, most just behind, on circuits and stages).
@@ -187,21 +198,32 @@ vendor/three.module.min.js  Three.js r170, the file from the npm package, so no 
 src/main.js           app state machine, render loop, race lifecycle
 src/race.js           race manager: physics loop, collisions, laps, ranking, split-screen rendering
 src/car.js            car physics
-src/carmodels.js      the twelve car models (proportions, lights, aero, liveries)
-src/carkit.js         procedural body toolkit: lofted shells, arch cut-outs, surface panels, wheels
+src/carmodels.js      builds a car's meshes and its simple far version
+src/cardesigns.js     the twelve designs: side view, plan, lights, aero and liveries of each car
+src/coachwork.js      turns a design into a body: surfaces, arch openings, glass, seams
+src/carkit.js         shared body parts and materials    src/wheels.js   tyres, rims, discs and calipers
 showroom.html         turntable viewer for every car (drag to orbit, pick colours)
-src/garage3d.js       the 3D garage rooms (dealer showroom, Festival HQ, tuning shop) behind the garage menus
+src/garage3d.js       the 3D garage rooms (dealer showroom, home garage, tuning shop) behind the garage menus
 404.html              branded not-found page (GitHub Pages serves it for missing paths)
 robots.txt, sitemap.xml  crawler hints (see Publishing checklist)
 assets/               favicons, app icons and og-image.png (1200x630 social preview)
 src/ai.js             AI driver behaviour
 src/track.js          spline sampling, road/curb/barrier geometry, track queries
 src/tracks.js         track definitions (control points, incl. real-circuit-inspired layouts) and themes
+src/world.js          the island: roads, junctions, land heights, what stands where, routes
+src/worlddef.js       its map data: coast, regions, rivers, roads, events
+src/horizon.js        free roam: streams the island in and runs everything on it
+src/horizonhud.js     free roam's HUD and radar        src/worldmap.js   the full-screen map
+src/rivers.js         the rivers' courses, water levels and valleys
+src/bridges.js        steel, stone and timber bridges   src/lighthouse.js the lighthouses and their light
+src/takeover.js       the six crews, who holds how much, and what each thing you do is worth
+src/streetlife.js     duels, cash drops, runners, hunting packs and boss races
+src/rival.js          how a crew car drives             src/flags.js      crew colours by the road
 src/scenery.js        a circuit's surroundings: land, trees, towers, grandstand, sponsor boards
 src/look.js           tone curve, haze and sun direction shared by every scene
 src/sky.js            painted sky with clouds, mountains and skylines on the horizon
 src/ground.js         the look of grass, sand, rock, snow, paving, asphalt and its lines, curbs, barriers
-src/water.js          the sea: waves, foam, depth
+src/water.js          the sea and the rivers: waves, foam, depth
 src/nature.js         trees, bushes, rocks and grass, swaying in the wind
 src/facade.js         walls, windows and shopfronts of every building
 src/textures.js       the shared detail textures, computed at start-up
@@ -233,7 +255,8 @@ node --import ./tests/register.mjs --test "tests/*.test.mjs"
 ```
 
 They cover saves (hostile and damaged ones included), the spatial index, frame-rate independence, dynamic
-resolution, and that `index.html`, `sw.js` and the security policy agree with the files in the repository.
+resolution, the Takeover's rules, the island (rivers run downhill, every crossing has a bridge, nothing stands
+in the water), and that `index.html`, `sw.js` and the security policy agree with the files in the repository.
 If you change the import map or add a file to `src/`, they say what else to update. See also [SECURITY.md](SECURITY.md).
 
 ## Adding a track
