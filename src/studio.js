@@ -28,7 +28,7 @@ export function studioEnvironment(renderer, { wall = 0x1b202a, floor = 0x0d0f12,
         c += vec3(0.86, 0.93, 1.0) * 4.2 * box(d, vec3(-1.0, 0.42, 0.25), vec3(0, 0, 1), vec2(1.0, 0.12), 0.04);       // long strips down both sides
         c += vec3(1.0, 0.97, 0.92) * 3.4 * box(d, vec3(1.0, 0.34, 0.1), vec3(0, 0, 1), vec2(1.15, 0.09), 0.035);
         c += vec3(0.95, 0.97, 1.0) * 2.4 * box(d, vec3(0.25, 0.3, 1.0), vec3(1, 0, 0), vec2(0.7, 0.10), 0.05);         // front
-        c += uAccent * 3.0 * box(d, vec3(-0.2, 0.16, -1.0), vec3(1, 0, 0), vec2(1.3, 0.035), 0.03);                      // a line of colour behind
+        c += mix(vec3(0.9, 0.95, 1.0), uAccent, 0.25) * 1.5 * box(d, vec3(-0.2, 0.16, -1.0), vec3(1, 0, 0), vec2(1.3, 0.035), 0.03);                      // a thin line behind
         gl_FragColor = vec4(c * uPower, 1.0);
       }`,
   });

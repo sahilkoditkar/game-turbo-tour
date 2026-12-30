@@ -5,7 +5,7 @@
 // someone else. Every field is therefore rebuilt here from a known shape: numbers are finite
 // and in range, ids exist in the game's own lists, strings are short, unknown keys are dropped.
 // Nothing downstream has to wonder what a profile field holds.
-import { CARS, SERIES, UPGRADES, AI_DRIVERS, PLAYER_COLORS, RETIRED_CARS } from './data.js';
+import { CARS, SERIES, UPGRADES, AI_DRIVERS, PLAYER_COLORS, RETIRED_CARS, getCar } from './data.js';
 import { TRACKS } from './tracks.js';
 import { TOUCH_DEFAULTS, TOUCH_LAYOUTS, SCHEMES } from './input.js';
 
@@ -144,7 +144,7 @@ function cleanHorizon(v) {
 export function defaultSetup() {
   return {
     trackId: 'sunrise', laps: 3, aiCount: 5, difficulty: 1,
-    players: [{ name: 'Player 1', carId: 'classic', colorIndex: 0 }, { name: 'Player 2', carId: 'hornet', colorIndex: 1 }],
+    players: [{ name: 'Player 1', carId: 'classic', colorIndex: getCar('classic').paint }, { name: 'Player 2', carId: 'hornet', colorIndex: getCar('hornet').paint }],
   };
 }
 function cleanSetup(v) {

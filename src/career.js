@@ -89,10 +89,10 @@ export function buyUpgrade(profile, carId, upId) {
   return true;
 }
 
-/** A car's paint (index into PLAYER_COLORS). Each car keeps its own; colorIndex is the old single colour, used until a car is painted. */
+/** A car's paint (index into PLAYER_COLORS): its respray, else the one colour an old save had for every car, else the colour it left the factory in. */
 export function paintOf(profile, carId = profile.selected) {
   const v = profile.paint && profile.paint[carId];
-  return v ?? profile.colorIndex ?? 0;
+  return v ?? (profile.colorIndex || getCar(carId).paint);
 }
 
 /** Respray a car you own: PAINT_COST credits. Returns false (and changes nothing) if it is already that colour or you can't pay. */

@@ -94,10 +94,11 @@ export const setupScreens = {
       this.on('[data-field]', 'change', render);
       this.on('[data-diff]', 'click', (e, el) => { st.difficulty = parseInt(el.dataset.diff, 10); render(); });
       this.on('[data-name]', 'input', (e, el) => { st.players[+el.dataset.name].name = el.value.trim() || `Player ${+el.dataset.name + 1}`; });
-      this.on('[data-car]', 'change', (e, el) => { st.players[+el.dataset.car].carId = el.value; render(); });
+      const pickCar = (i, id) => { st.players[i].carId = id; st.players[i].colorIndex = getCar(id).paint; render(); };   // each car comes in its factory colour
+      this.on('[data-car]', 'change', (e, el) => pickCar(+el.dataset.car, el.value));
       this.on('[data-carstep]', 'click', (e, el) => {
         const [i, d] = el.dataset.carstep.split(':').map(Number), at = CARS.findIndex((c) => c.id === st.players[i].carId);
-        st.players[i].carId = CARS[(at + d + CARS.length) % CARS.length].id; render();
+        pickCar(i, CARS[(at + d + CARS.length) % CARS.length].id);
       });
       this.on('[data-control]', 'click', (e, el) => {
         const i = +el.dataset.control, id = el.dataset.id;

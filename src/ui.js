@@ -330,10 +330,8 @@ export class UI {
     // what the strip offers: the dealer every car, Festival HQ the ones you own, a tuning shop the one you came in
     const listFor = () => mode === 'dealer' ? CARS : mode === 'hq' ? CARS.filter(c => p.cars.includes(c.id)) : [getCar(p.selected)];
     const st = { carId: p.selected, preview: {} };
-    // showroom paint for cars you don't own yet: a different colour on each so the floor looks stocked
-    const dealerPaint = (c) => CARS.indexOf(c) % PLAYER_COLORS.length;
     // st.preview: a colour tried on the turntable (dealer: the one you'll buy in; Festival HQ: not paid for until you respray)
-    const paintFor = (c) => st.preview[c.id] ?? (p.cars.includes(c.id) ? paintOf(p, c.id) : dealerPaint(c));
+    const paintFor = (c) => st.preview[c.id] ?? (p.cars.includes(c.id) ? paintOf(p, c.id) : c.paint);
     const pips = (lvl, max) => `<span class="gx-pips">${Array.from({ length: max }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('')}</span>`;
     const chips = (active, attr) => `<div class="chips gx-paint">${PLAYER_COLORS.map((c, ci) => `<button type="button" class="swatch ${active === ci ? 'active' : ''}" ${attr}="${ci}" style="background:${hex(c)}" title="${PAINT_NAMES[ci]}" aria-label="${PAINT_NAMES[ci]}" aria-pressed="${active === ci}"></button>`).join('')}</div>`;
     const upgrades = (car) => {

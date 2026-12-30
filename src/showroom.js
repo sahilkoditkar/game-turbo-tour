@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { CARS, PLAYER_COLORS, PAINT_NAMES } from './data.js';
 import { buildCarMesh } from './car.js';
-import { disposeCarMesh } from './carmodels.js';
+import { buildCarLite, disposeCarMesh } from './carmodels.js';
 import { setupRenderer } from './look.js';
 import { studioEnvironment, studioFloor, mirrorImage } from './studio.js';
 
@@ -26,12 +26,14 @@ let twin = null;
 const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 200);
 let yaw = +(q.get('yaw') ?? 0.75), pitch = +(q.get('pitch') ?? 0.22), dist = +(q.get('dist') ?? 9.5);
 let carId = q.get('car') || 'super';
-let color = q.has('color') ? parseInt(q.get('color'), 16) : PLAYER_COLORS[0];
+let color = q.has('color') ? parseInt(q.get('color'), 16) : null;   // null: each car in its factory colour
 let mesh = null;
 
 function show() {
   if (mesh) { scene.remove(mesh, twin); disposeCarMesh(mesh); }
-  mesh = buildCarMesh(CARS.find(c => c.id === carId)?.shape || carId, color);
+  const def = CARS.find((c) => c.id === carId || c.shape === carId) || CARS[0];
+  const paint = color ?? PLAYER_COLORS[def.paint], quality = q.get('quality') || 'high';   // ?quality=low, or far for the one-piece car
+  mesh = quality === 'far' ? buildCarLite(def.shape, paint) : buildCarMesh(def.shape, paint, quality);
   twin = mirrorImage(mesh);
   scene.add(mesh, twin);
   const car = CARS.find(c => c.id === carId);
