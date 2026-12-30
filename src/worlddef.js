@@ -184,15 +184,27 @@ function cityStreets() {
  */
 export const ROADS = [
   { id: 'ring', name: 'Island Ring', kind: 'highway', width: 20, closed: true, points: ring() },
-  // leaves the ring in the west, runs down the west coast, along the south shore
-  // past the city and back up the east side to the ring
-  { id: 'coast', name: 'Shoreline Highway', kind: 'highway', width: 18,
-    points: [[-1730, 595], [-2150, 720], [-2560, 980], [-2740, 1450], [-2680, 1960], [-2380, 2250], [-1800, 2340], [-1200, 2250],
-      [-600, 2320], [0, 2270], [600, 2330], [1200, 2280], [1800, 2310], [2380, 2240], [2690, 1960], [2730, 1420], [2560, 920], [2220, 560], [1840, 420]] },
-  { id: 'spine', name: 'Meridian Road', kind: 'road', width: 14,
+  // all the way round the island near the sea: along the south shore past the city, up the
+  // east side, over the cliffs in the north and back down the west coast
+  { id: 'coast', name: 'Shoreline Highway', kind: 'highway', width: 18, closed: true,
+    points: [[-2740, 1450], [-2680, 1960], [-2380, 2250], [-1800, 2340], [-1200, 2250],
+      [-600, 2320], [0, 2270], [600, 2330], [1200, 2280], [1800, 2310], [2380, 2240], [2690, 1960], [2730, 1420],
+      [2790, 980], [2860, 600], [2850, 200], [2840, -200], [2860, -650], [2880, -1080], [2810, -1500], [2690, -1860], [2400, -2140], [2140, -2460], [1860, -2740],
+      [1440, -2850], [1040, -2890], [680, -2930], [300, -2900], [-50, -2920], [-430, -3040], [-820, -3050], [-1160, -2890], [-1580, -2860], [-1980, -2730],
+      [-2330, -2490], [-2590, -2170], [-2790, -1800], [-2950, -1440], [-2940, -1020], [-2870, -600], [-2870, -260], [-2860, 100], [-2730, 440], [-2800, 810], [-2800, 1180]] },
+  // the two old ends of the highway: from the ring road out to the coast
+  { id: 'westgate', name: 'Westgate Road', kind: 'road', width: 14, points: [[-1730, 595], [-2150, 720], [-2560, 980], [-2790, 1060]] },
+  { id: 'eastgate', name: 'Eastgate Road', kind: 'road', width: 14, points: [[1840, 420], [2220, 560], [2560, 920], [2785, 1030]] },
+  // short links between the highway and the roads behind it
+  { id: 'redcape', name: 'Red Cape Road', kind: 'lane', width: 11, points: [[2715, -1050], [2800, -1060], [2880, -1080]] },
+  { id: 'bayview', name: 'Bay View Lane', kind: 'lane', width: 11, points: [[2430, -1550], [2540, -1700], [2690, -1860]] },
+  { id: 'overlook', name: 'Overlook Lane', kind: 'lane', width: 11, points: [[220, -2575], [430, -2630], [700, -2645], [950, -2690], [1160, -2765], [1290, -2870]] },
+  { id: 'cedar', name: 'Cedar Lane', kind: 'lane', width: 11, points: [[-1500, -2530], [-1540, -2690], [-1580, -2860]] },
+  { id: 'spine', name: 'Meridian Road', kind: 'road', width: 14, freeEnds: ['end'],   // ends on Frostpeak Pass
+   
     points: [[40, 2275], [230, 1690], [120, 900], [-120, 0], [-60, -900], [150, -1760], [0, -2400], [-150, -2715]] },
   { id: 'ew', name: 'Old Valley Road', kind: 'road', width: 14,
-    points: [[-2560, 255], [-2300, 320], [-1750, 180], [-1200, 100], [-400, -100], [400, 200], [1200, 50], [1750, -150], [2300, -250], [2560, -430]] },
+    points: [[-2850, 170], [-2560, 255], [-2300, 320], [-1750, 180], [-1200, 100], [-400, -100], [400, 200], [1200, 50], [1750, -150], [2300, -250], [2560, -430]] },
   { id: 'trail', name: 'Pinewood Trail', kind: 'dirt', width: 9,
     points: [[-2500, -2300], [-2250, -2050], [-2000, -1700], [-1700, -1900], [-1500, -1550], [-1250, -1350], [-1400, -950], [-1100, -650], [-900, -350], [-760, -120], [-700, 180]] },
   { id: 'canyongate', name: 'Canyon Gate Road', kind: 'road', width: 14,
@@ -212,8 +224,8 @@ export const ROADS = [
     points: [[2300, -250], [2500, 200], [2700, 450], [2640, 760], [2560, 905]] },
   // a long country lane up the west side: coast highway → forest → over to the pass
   { id: 'timber', name: 'Timberline Road', kind: 'lane', width: 10,
-    points: [[-2525, 985], [-2500, 650], [-2580, 250], [-2650, -400], [-2550, -1100], [-2720, -1700],
-      [-2500, -2300], [-2150, -2560], [-1650, -2620], [-1250, -2420], [-800, -2250]] },
+    points: [[-2525, 985], [-2500, 650], [-2580, 250], [-2650, -400], [-2550, -1100], [-2640, -1700],
+      [-2380, -2180], [-2080, -2460], [-1650, -2560], [-1250, -2420], [-800, -2250]] },
   // over the top of the map from the mountains to the desert
   { id: 'mesa', name: 'Mesa Road', kind: 'road', width: 14,
     points: [[100, -2150], [600, -2250], [1200, -2150], [1800, -1950], [2300, -1700], [2550, -1350]] },
@@ -285,6 +297,9 @@ export const TRAPS = [
   { id: 'trap-ring-e', road: 'ring', t: 0.9, stars: [130, 180, 220] },
   { id: 'trap-coast-w', road: 'coast', at: [-830, 2300], stars: [130, 180, 220] },
   { id: 'trap-coast-e', road: 'coast', at: [700, 2320], stars: [130, 180, 220] },
+  { id: 'trap-coast-n', road: 'coast', at: [480, -2915], stars: [120, 170, 210] },
+  { id: 'trap-coast-nw', road: 'coast', at: [-2950, -1230], stars: [130, 180, 220] },
+  { id: 'trap-coast-ne', road: 'coast', at: [2850, -420], stars: [130, 180, 220] },
   { id: 'trap-spine', road: 'spine', at: [160, 1100], stars: [110, 150, 190] },
   { id: 'trap-valley', road: 'ew', at: [0, 30], stars: [110, 150, 190] },
   { id: 'trap-canyon', road: 'canyon', t: 0.15, stars: [110, 150, 190] },
@@ -306,6 +321,7 @@ export const DRIFTS = [
 /** Speed zones: average speed between the two signs. Thresholds in km/h. */
 export const SPEEDZONES = [
   { id: 'zone-coast', road: 'coast', at0: [2725, 1800], at1: [2650, 1100], stars: [110, 150, 185] },
+  { id: 'zone-cliffs', road: 'coast', at0: [-1700, -2830], at1: [-1010, -2960], stars: [100, 135, 170] },
   { id: 'zone-ring', road: 'ring', t0: 0.25, t1: 0.32, stars: [110, 150, 185] },
   { id: 'zone-valley', road: 'ew', at0: [-2250, 310], at1: [-1850, 210], stars: [95, 130, 165] },
   { id: 'zone-spine', road: 'spine', at0: [-75, -580], at1: [-20, -1050], stars: [95, 130, 165] },

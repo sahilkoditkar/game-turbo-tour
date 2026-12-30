@@ -52,3 +52,22 @@ test('nothing stands in a river, and the lighthouses stand on dry land by the se
   assert.equal(W.lighthouses.length, 5);
   for (const l of W.lighthouses) { assert.ok(W.terrainHeight(l.x, l.z) > SEA_LEVEL + 1, `${l.name} is awash`); assert.ok(coastDist(l.x, l.z) < 90); }
 });
+
+test('nothing stands in the sea', () => {
+  for (const p of [...W.props, ...W.markers, ...W.boards]) if (p.kind !== 'bridge' && p.kind !== 'rock' && coastDist(p.x, p.z) < 300) assert.ok(W.terrainHeight(p.x, p.z) > SEA_LEVEL + 0.4, `a ${p.kind} at ${Math.round(p.x)}, ${Math.round(p.z)} is in the sea`);
+});
+
+test('Shoreline Highway runs all the way round the island, by the sea', () => {
+  const road = W.roads.find((r) => r.id === 'coast'), S = W.samples.slice(road.i0, road.i1 + 1);
+  assert.ok(road.closed, 'the ring is open');
+  const seen = new Set();
+  for (const s of S) {
+    seen.add(Math.floor((Math.atan2(s.p.z, s.p.x) + Math.PI) / (Math.PI / 18)) % 36);
+    const d = coastDist(s.p.x, s.p.z);
+    assert.ok(d > 100 && d < 650, `${Math.round(d)} m from the sea at ${Math.round(s.p.x)}, ${Math.round(s.p.z)}`);
+    assert.ok(Math.abs(s.slope) < 0.11, `a ${(s.slope * 100).toFixed(0)}% hill at ${Math.round(s.p.x)}, ${Math.round(s.p.z)}`);
+    assert.ok(s.p.y > SEA_LEVEL + 2 && s.p.y < 70, `${Math.round(s.p.y)} m up at ${Math.round(s.p.x)}, ${Math.round(s.p.z)}`);
+  }
+  assert.equal(seen.size, 36, 'it does not go all the way round');
+  assert.ok(S.at(-1).p.distanceTo(S[0].p) < 4, 'its ends do not meet');
+});

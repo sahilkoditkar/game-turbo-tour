@@ -92,6 +92,9 @@ export function mulberry32(a) {
   };
 }
 
+/** Height of the shelf along the sea where the land behind it is high (m). */
+const SHELF = 36;
+
 /**
  * Wide arcade roads: country roads become four lanes, lanes and city streets get room
  * for two proper lanes, dirt trails a little more; the highways are already wide.
@@ -184,10 +187,17 @@ export class World {
     if (w.city > 0.001) h += w.city * (2 + 1.5 * fbm(x, z, 300, 2, 9));
     if (w.coast > 0.001) h += w.coast * (3 + 5 * fbm(x, z, 500, 3, 10));
     // the shore: drop into the sea all round the island
-    const sea = 1 - smoothstep(-140, 220, coastDist(x, z));
+    const cd = coastDist(x, z), sea = 1 - smoothstep(-140, 220, cd);
+    // low ground by the sea is lifted, so the beach and the road along it stay dry
+    if (h < 2 && cd < 520) h = 2 - (2 - h) * (0.3 + 0.7 * smoothstep(300, 520, cd));
+    // high ground stops short of the sea at a shelf along the cliffs: Shoreline Highway runs on it
+    if (h > SHELF && cd < 480) h = SHELF + (h - SHELF) * (0.12 + 0.88 * smoothstep(260, 480, cd));
     h = h * (1 - sea) + (SEA_LEVEL - 7) * sea;
     return h;
   }
+
+  /** Is this spot by the shore under the sea, or so low that waves wash over it? */
+  underSea(x, z) { return coastDist(x, z) < 300 && this.terrainHeight(x, z) < SEA_LEVEL + 0.7; }
 
   /**
    * Final terrain height: hugs the roads nearby (flat shoulder, then a blend
@@ -1153,7 +1163,7 @@ Object.assign(World.prototype, {
       ...this.drifts.flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p]), ...this.zones.flatMap(z => [this.samples[z.i0].p, this.samples[z.i1].p])];
     const cityPad = 90;
     const free = (x, z, r, roadGap, coastGap = 35) => {
-      if (coastDist(x, z) < coastGap + r || this.rivers.dist(x, z) < r + (roadGap < 6 ? 3 : 6)) return false;
+      if (coastDist(x, z) < coastGap + r || this.rivers.dist(x, z) < r + (roadGap < 6 ? 3 : 6) || this.underSea(x, z)) return false;
       // no buildings on the steep banks of a river
       if (r > 2.5 && this.rivers.dist(x, z) < 70) {
         const h = [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].map(([a, b]) => this.terrainHeight(x + a, z + b));
