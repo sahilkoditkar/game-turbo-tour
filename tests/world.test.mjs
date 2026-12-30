@@ -46,6 +46,9 @@ test('every road over a river has a bridge, high enough, clear of junctions', ()
 test('nothing stands in a river, and the lighthouses stand on dry land by the sea', () => {
   for (const m of [...W.markers, ...W.boards]) assert.ok(W.rivers.dist(m.x, m.z) > 8, `${m.name} is in a river`);
   for (const p of W.props) if (p.kind !== 'rock' && p.kind !== 'bridge') assert.ok(W.rivers.dist(p.x, p.z) > 2, `${p.kind} in a river`);
+  // nor half buried in a bank
+  const near = W.props.filter((p) => p.w * p.d > 20 && p.kind !== 'rock' && p.kind !== 'bridge' && W.rivers.dist(p.x, p.z) < 60);
+  for (const p of near) assert.ok(W.terrainHeight(p.x, p.z) - p.y < 2.5, `a ${p.kind} at ${Math.round(p.x)}, ${Math.round(p.z)} is ${(W.terrainHeight(p.x, p.z) - p.y).toFixed(1)} m under ground`);
   assert.equal(W.lighthouses.length, 5);
   for (const l of W.lighthouses) { assert.ok(W.terrainHeight(l.x, l.z) > SEA_LEVEL + 1, `${l.name} is awash`); assert.ok(coastDist(l.x, l.z) < 90); }
 });

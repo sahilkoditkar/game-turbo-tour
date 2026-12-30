@@ -1154,6 +1154,11 @@ Object.assign(World.prototype, {
     const cityPad = 90;
     const free = (x, z, r, roadGap, coastGap = 35) => {
       if (coastDist(x, z) < coastGap + r || this.rivers.dist(x, z) < r + (roadGap < 6 ? 3 : 6)) return false;
+      // no buildings on the steep banks of a river
+      if (r > 2.5 && this.rivers.dist(x, z) < 70) {
+        const h = [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].map(([a, b]) => this.terrainHeight(x + a, z + b));
+        if (Math.max(...h) - Math.min(...h) > 2.2) return false;
+      }
       if (x > CITY.x0 - cityPad && x < CITY.x1 + cityPad && z > CITY.z0 - cityPad && z < CITY.z1 + cityPad) return false;
       const near = this.nearestGlobal(x, z, 2);
       if (near.idx >= 0 && near.dist - this.samples[near.idx].hw < r + roadGap) return false;
