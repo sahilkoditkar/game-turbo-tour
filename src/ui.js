@@ -3,7 +3,7 @@ import { CARS, SERIES, UPGRADES, PLAYER_COLORS, PAINT_NAMES, PAINT_COST, getCar,
 import { connectedPads } from './input.js';
 import { seriesState, seriesLock, standings, canBuyUpgrade, paintOf, setPaint } from './career.js';
 import { levelForXp, REGIONS } from './worlddef.js';
-import { YOU, BOSS_PRIZE, cssColor, drawEmblem, turfRows } from './takeover.js';
+import { YOU, BOSS_PRIZE, cssColor, drawEmblem, seriesGrid, turfRows } from './takeover.js';
 import { fmtTime, ordinal as ORD } from './format.js';
 import { esc } from './dom.js';
 import { hex, money, dot } from './widgets.js';
@@ -289,6 +289,7 @@ export class UI {
           </div>
           <div class="card"><h4>Standings</h4>${st.event > 0 ? this._standingsTable(id, 8) : '<div class="meta">No rounds raced yet.</div>'}</div>
         </div>
+        ${this._bossTiles(s)}
         <div class="meta" style="margin-top:12px">Driving: <b>${car.name}</b> · change car or upgrade at the Home Garage (pause → Go to garage)</div>
         <div class="row end" style="margin-top:16px">
           <button type="button" class="ghost" data-close>Close <kbd>Esc</kbd></button>
@@ -304,9 +305,9 @@ export class UI {
   }
 
   _standingsTable(seriesId, limit = 12) {
-    const rows = standings(this.app.profile, seriesId).slice(0, limit);
+    const rows = standings(this.app.profile, seriesId).slice(0, limit), crews = new Map(seriesGrid(getSeries(seriesId)).map((d) => [d.name, d.crew]));
     return `<table style="margin-top:12px"><tr><th>#</th><th>Driver</th><th class="num">Points</th></tr>
-      ${rows.map((r, i) => `<tr class="${r.isPlayer ? 'you' : ''}"><td>${i + 1}</td><td>${esc(r.name)}</td><td class="num">${r.points}</td></tr>`).join('')}</table>`;
+      ${rows.map((r, i) => `<tr class="${r.isPlayer ? 'you' : ''}"><td>${i + 1}</td><td>${esc(r.name)}${!r.isPlayer && crews.get(r.name) ? ` <span class="meta">· ${crews.get(r.name).name}</span>` : ''}</td><td class="num">${r.points}</td></tr>`).join('')}</table>`;
   }
 
   // ------------------------------------------------------------ Garage
@@ -534,13 +535,28 @@ export class UI {
     this.on('[data-start]', 'click', () => app.startHorizon());
   }
 
-  /** The six regions, who runs each and how much of it is yours. */
-  _turfTiles(hz, title) {
-    const rows = turfRows(hz, REGIONS), mine = rows.filter((r) => r.won).length;
+  /** Fill the emblem canvases of the screen about to be shown. */
+  _drawEmblems() {
     queueMicrotask(() => this.el.querySelectorAll('canvas[data-emblem]').forEach((c) => {
       const x = c.getContext('2d'), r = c.width / 2; x.clearRect(0, 0, r * 2, r * 2);
       drawEmblem(x, c.dataset.emblem, r, r, r * 0.72, '#12151c');
     }));
+  }
+
+  /** The crew bosses on a championship's grid. */
+  _bossTiles(series) {
+    this._drawEmblems();
+    const turf = this.app.profile.horizon.turf, bosses = seriesGrid(series).map((d) => d.crew).filter(Boolean);
+    return `<div class="card turf" style="margin-top:14px"><h4>Crew bosses on the grid</h4>
+      <div class="turf-grid">${bosses.map((c) => `<div class="turf-tile" style="--crew:${cssColor(c.color)}">
+        <i><canvas width="64" height="64" data-emblem="${c.id}"></canvas></i>
+        <div><b>${c.boss}</b><span>${c.name} · ${esc(getCar(c.bossCar).name)}</span><span>${turf[c.region].won ? 'You beat them on the island' : `Runs ${REGIONS.find((r) => r.id === c.region).name}`}</span></div></div>`).join('')}</div></div>`;
+  }
+
+  /** The six regions, who runs each and how much of it is yours. */
+  _turfTiles(hz, title) {
+    const rows = turfRows(hz, REGIONS), mine = rows.filter((r) => r.won).length;
+    this._drawEmblems();
     return `<div class="card turf"><div class="row between"><h4>${title}</h4><span class="meta">${mine} of ${rows.length} regions yours</span></div>
       <div class="turf-grid">${rows.map((r) => `<div class="turf-tile" style="--crew:${cssColor(r.color)}">
         <i><canvas width="64" height="64" data-emblem="${r.won ? YOU.id : r.crew.id}"></canvas></i>

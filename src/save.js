@@ -5,9 +5,9 @@
 // someone else. Every field is therefore rebuilt here from a known shape: numbers are finite
 // and in range, ids exist in the game's own lists, strings are short, unknown keys are dropped.
 // Nothing downstream has to wonder what a profile field holds.
-import { CARS, STARTER, SERIES, UPGRADES, AI_DRIVERS, PLAYER_COLORS, RETIRED_CARS, getCar } from './data.js';
+import { CARS, STARTER, SERIES, UPGRADES, PLAYER_COLORS, RETIRED_CARS, getCar } from './data.js';
 import { TRACKS } from './tracks.js';
-import { REGION_IDS, defaultTurf } from './takeover.js';
+import { REGION_IDS, defaultTurf, seriesGrid } from './takeover.js';
 import { TOUCH_DEFAULTS, TOUCH_LAYOUTS, SCHEMES } from './input.js';
 
 export const SAVE_VERSION = 2;
@@ -102,15 +102,16 @@ const levels = () => Object.fromEntries(UPGRADES.map((u) => [u.id, 0]));
 
 function cleanSeries(v, name) {
   const out = {};
-  const rivals = new Set(AI_DRIVERS.map((a) => a.name));
   for (const s of SERIES) {
     if (!own(obj(v), s.id)) continue;
     const st = obj(v[s.id]), n = s.events.length;
-    const points = {};
+    const points = {}, old = obj(st.points), keyed = own(old, PLAYER_KEY);
+    // rivals by name; a boss carries on from the driver whose seat they took (saves from before the bosses joined)
+    const rivals = new Map(seriesGrid(s).flatMap((d) => [[d.was, d.name], [d.name, d.name]]));
     let mine = 0;
-    for (const [who, pts] of Object.entries(obj(st.points)).slice(0, 40)) {
+    for (const [who, pts] of Object.entries(old).slice(0, 40)) {
       const p = int(pts, 0, 100000, 0);
-      if (rivals.has(who) && who !== name) points[who] = p;
+      if (rivals.has(who) && (keyed || who !== name)) points[rivals.get(who)] = (points[rivals.get(who)] || 0) + p;
       else mine += p;     // the player: under this name, an earlier one, or the fixed key
     }
     const event = int(st.event, 0, n, 0);

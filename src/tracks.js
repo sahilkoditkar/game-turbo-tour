@@ -6,6 +6,8 @@
 // metres and are interpolated smoothly around the lap. Tracks without an
 // explicit profile get a gentle seeded one scaled by `elevationAmp`.
 //
+// `blocks`: rows of buildings line the road (city themes only).
+//
 // `kind` is 'real' for layouts inspired by real-world circuits, or 'original'.
 
 export const TRACKS = [
@@ -87,6 +89,30 @@ export const TRACKS = [
       [60, 250], [130, 335], [265, 345], [335, 425], [245, 485],
       [80, 465], [-80, 475], [-180, 395], [-150, 280], [-225, 200],
       [-265, 90], [-185, 10], [-90, -20],
+    ],
+  },
+  {
+    id: 'downtown', name: 'Downtown Dash', theme: 'downtown', difficulty: 2, kind: 'original',
+    desc: 'Round the blocks in the evening sun. Ten square corners between glass towers.',
+    width: 13, blocks: true, elevationAmp: 3,
+    points: [
+      [0, 0], [45, 0], [110, 0], [174, 0], [239, 0], [260, 0], [280, 5], [295, 20], [300, 40], [300, 61],
+      [300, 114], [300, 135], [305, 155], [320, 170], [340, 175], [361, 175], [414, 175], [435, 175], [455, 180], [470, 195],
+      [475, 215], [475, 236], [475, 282], [475, 329], [475, 350], [470, 370], [455, 385], [435, 390], [414, 390], [356, 390],
+      [299, 390], [241, 390], [220, 390], [200, 385], [185, 370], [180, 350], [180, 329], [180, 296], [180, 275], [175, 255],
+      [160, 240], [140, 235], [119, 235], [82, 235], [46, 235], [25, 235], [5, 240], [-10, 255], [-15, 275], [-15, 296],
+      [-15, 329], [-15, 350], [-20, 370], [-35, 385], [-55, 390], [-76, 390], [-112, 390], [-149, 390], [-170, 390], [-190, 385],
+      [-205, 370], [-210, 350], [-210, 329], [-210, 262], [-210, 195], [-210, 128], [-210, 61], [-210, 40], [-205, 20], [-190, 5],
+      [-170, 0], [-149, 0], [-84, 0],
+    ],
+  },
+  {
+    id: 'skyline', name: 'Skyline Loop', theme: 'city', difficulty: 3, kind: 'original',
+    desc: 'The expressway round the towers at midnight: wide, rolling and very fast.',
+    width: 18, elevationAmp: 12,
+    points: [
+      [0, 0], [210, 0], [420, -28], [590, -105], [745, -90], [815, 50], [760, 195], [620, 262], [480, 232], [352, 268],
+      [300, 395], [180, 480], [10, 470], [-90, 372], [-205, 330], [-350, 372], [-485, 300], [-520, 150], [-425, 36], [-215, 2],
     ],
   },
 
@@ -235,6 +261,30 @@ export const TRACKS = [
       [2514, -497], [2549, -559], [2643, -540], [2760, -516], [2858, -496],
     ],
   },
+  {
+    id: 'midnight', name: 'Midnight Run', theme: 'city', difficulty: 3, kind: 'stage', open: true, lengthKm: 6.5,
+    desc: 'Right across Turbo City after dark: square corners, long avenues and no second lap.',
+    width: 13, blocks: true,
+    elevation: [[0, 0], [0.12, 4], [0.25, -3], [0.4, 8], [0.55, 2], [0.7, 10], [0.85, 1], [1, 5]],
+    points: [
+      [-160, 0], [-80, 0], [0, 0], [100, 0], [165, 0], [230, 0], [295, 0], [360, 0], [425, 0], [490, 0],
+      [514, 0], [537, 6], [554, 23], [560, 46], [560, 70], [560, 125], [560, 180], [560, 204], [566, 227], [583, 244],
+      [606, 250], [630, 250], [693, 250], [757, 250], [820, 250], [844, 250], [867, 244], [884, 227], [890, 204], [890, 180],
+      [890, 117], [890, 53], [890, -10], [890, -34], [896, -57], [913, -74], [936, -80], [960, -80], [1021, -80], [1081, -80],
+      [1141, -80], [1202, -80], [1262, -80], [1323, -80], [1341, -80], [1359, -76], [1373, -67], [1386, -54], [1427, -13], [1467, 27],
+      [1507, 67], [1548, 108], [1588, 148], [1601, 161], [1616, 171], [1634, 175], [1652, 175], [1703, 175], [1754, 175], [1804, 175],
+      [1829, 175], [1852, 181], [1868, 198], [1875, 221], [1875, 245], [1875, 295], [1875, 344], [1875, 369], [1881, 392], [1898, 408],
+      [1921, 415], [1945, 415], [2015, 415], [2085, 415], [2155, 415], [2224, 415], [2249, 415], [2272, 408], [2288, 392], [2295, 369],
+      [2295, 344], [2295, 277], [2295, 210], [2295, 142], [2295, 75], [2295, 51], [2301, 28], [2318, 11], [2341, 5], [2365, 5],
+      [2428, 5], [2491, 5], [2554, 5], [2617, 5], [2636, 5], [2653, 1], [2668, -9], [2681, -22], [2730, -71], [2779, -119],
+      [2827, -168], [2876, -217], [2925, -266], [2938, -279], [2953, -289], [2971, -292], [2989, -292], [3053, -292], [3117, -292], [3181, -292],
+      [3206, -292], [3229, -286], [3245, -269], [3252, -246], [3252, -222], [3252, -156], [3252, -89], [3252, -23], [3252, 2], [3258, 25],
+      [3275, 41], [3298, 48], [3322, 48], [3390, 48], [3459, 48], [3528, 48], [3597, 48], [3666, 48], [3734, 48], [3752, 48],
+      [3770, 51], [3785, 61], [3798, 74], [3838, 114], [3878, 154], [3918, 194], [3957, 233], [3970, 246], [3980, 261], [3984, 279],
+      [3984, 297], [3984, 348], [3984, 399], [3984, 450], [3984, 474], [3990, 497], [4007, 514], [4030, 520], [4054, 520], [4124, 520],
+      [4194, 520], [4264, 520], [4334, 520], [4404, 520],
+    ],
+  },
 ];
 
 // Colours and light of each kind of place. sky / ground: light from above and thrown back from below;
@@ -247,6 +297,8 @@ export const THEMES = {
   forest:  { sky: 0x9fbfd8, fog: 0xb3c8d4, skyTop: 0x2a66ab, skyGlow: 0xffe9c4, skyGlowAmt: 0.4, sunElev: 33, clouds: 0.72, cloudShade: 0x8794a6, sunLight: 0xffe0b4, backdrop: 'forest', biome: 'forest', ground: 0x577c39, groundAlt: 0x4a6e31, sun: 1.12, ambient: 0.32, env: 0.6, night: false, water: null, buildings: false, road: 0x565658, hills: 16 },
   alpine:  { sky: 0xbcd6ee, fog: 0xc6dbec, skyTop: 0x1a55a6, skyGlow: 0xfff0d6, skyGlowAmt: 0.35, sunElev: 27, clouds: 0.45, cloudShade: 0x93a7c0, sunLight: 0xffe6c6, backdrop: 'alpine', biome: 'alpine', ground: 0xdfe6ee, groundAlt: 0xd2dde8, sun: 0.98, ambient: 0.24, env: 0.5, night: false, water: null, buildings: false, road: 0x54575c, hills: 24 },
   city:    { sky: 0x2a1f6e, fog: 0x2a1a4e, skyTop: 0x070820, skyGlow: 0xe04a9c, skyGlowAmt: 0.7, moon: true, sunElev: 26, sunSize: 0.9, sunColor: 0xd6deff, clouds: 0.3, cloudColor: 0x7a3f86, cloudShade: 0x1b1238, backdrop: 'city', biome: null, ground: 0x3a3a44, groundAlt: 0x31313a, sun: 0.3, ambient: 0.5, env: 1.1, night: true, water: null, buildings: true, road: 0x45454c, hills: 2 },
+  // the city in the evening sun: the same towers with daylight on them
+  downtown:{ sky: 0xe2b893, fog: 0xe6c3a0, skyTop: 0x2c5a9e, skyGlow: 0xffc27a, skyGlowAmt: 0.75, sunElev: 17, sunSize: 1.5, sunColor: 0xffd694, clouds: 0.5, cloudColor: 0xffe6cc, cloudShade: 0xa98a94, sunLight: 0xffc48a, backdrop: 'city', biome: null, ground: 0x8b8a86, groundAlt: 0x7c7b79, sun: 1.2, ambient: 0.34, env: 0.62, night: false, water: null, buildings: true, road: 0x57575a, hills: 2 },
 };
 
 export function getTrack(id) { return TRACKS.find(t => t.id === id) || TRACKS[0]; }

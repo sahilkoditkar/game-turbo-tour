@@ -280,9 +280,9 @@ function skyline(th, seed) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aWin', new THREE.Float32BufferAttribute(win, 3)); g.setAttribute('aHaze', new THREE.Float32BufferAttribute(haze, 1)); g.setIndex(idx);
   const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
-    uniforms: { uHaze: { value: new THREE.Color(th.fog) } }, side: THREE.DoubleSide, depthWrite: false,
+    uniforms: { uHaze: { value: new THREE.Color(th.fog) }, uDay: { value: th.night ? 0 : 1 } }, side: THREE.DoubleSide, depthWrite: false,
     vertexShader: 'attribute vec3 aWin; attribute float aHaze; varying vec3 vW; varying float vH; void main() { vW = aWin; vH = aHaze; gl_Position = projectionMatrix * viewMatrix * vec4(position + cameraPosition, 1.0); gl_Position.z = gl_Position.w * 0.99997; }',
-    fragmentShader: `uniform vec3 uHaze; varying vec3 vW; varying float vH;
+    fragmentShader: `uniform vec3 uHaze; uniform float uDay; varying vec3 vW; varying float vH;
       float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       void main() {
         vec2 g = vW.xy / vec2(4.6, 4.2), id = floor(g), f = fract(g);
@@ -291,6 +291,7 @@ function skyline(th, seed) {
         float on = mix(box * step(0.62 - 0.3 * step(0.8, floorOn), r), 0.2, smoothstep(0.5, 1.4, fw));
         vec3 lamp = r > 0.95 ? vec3(0.35, 0.75, 1.0) : mix(vec3(1.0, 0.66, 0.32), vec3(1.0, 0.86, 0.66), h21(id + 7.0));
         vec3 c = vec3(0.010, 0.010, 0.022) + lamp * on * (0.25 + 0.75 * h21(id + 3.0));
+        c = mix(c, uHaze * (0.34 + 0.22 * h21(vec2(vW.z, 3.0))) * (1.0 - 0.35 * box), uDay);      // by day: hazy walls, darker windows
         gl_FragColor = vec4(mix(c, uHaze, vH), 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>

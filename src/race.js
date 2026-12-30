@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Track } from './track.js';
-import { buildScenery } from './scenery.js';
+import { buildScenery, lampLights, moveLamps } from './scenery.js';
 import { Car, makeGhost } from './car.js';
 import { driveAI } from './ai.js';
 import { collideCars, crashShake } from './crash.js';
@@ -8,6 +8,7 @@ import { HUD } from './hud.js';
 import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
 import { wind } from './nature.js';
+import { crewBadge } from './flags.js';
 import { drawViews, compile, drawn } from './post.js';
 import { warmTextures } from './textures.js';
 import { buildSky, buildBackdrop } from './sky.js';
@@ -149,6 +150,11 @@ export class Race {
         // Target time gap to the player in seconds: a couple of drivers just ahead, most just behind.
         car.desiredGap = -1.5 + (i / Math.max(1, cfg.ai.length - 1)) * 6.5;
       }
+      if (a.crew) {      // a crew boss: their badge floats over the car
+        const badge = new THREE.Sprite(crewBadge(a.crew));
+        badge.scale.set(1.5, 1.5, 1); badge.position.y = 3; badge.renderOrder = 5;
+        car.mesh.add(badge);
+      }
       grid.push(car);
     });
     cfg.players.forEach((p, i) => {
@@ -167,6 +173,8 @@ export class Race {
       this.scene.add(car.mesh);
       this.cars.push(car);
     });
+    this.lamps = lampLights(this.scenery, this.players.length);
+    if (this.lamps.length) { this.scene.add(...this.lamps); moveLamps(this.lamps, this.scenery, this.track, this.players); }
     // headlights for players at night
     if (this.theme.night) {
       for (const car of this.players) {
@@ -224,6 +232,7 @@ export class Race {
     this.elapsed += dt;
     wind.value = this.elapsed;
     if (this.scenery.userData.sea) this.scenery.userData.sea.value = this.elapsed;
+    if (this.lamps.length) moveLamps(this.lamps, this.scenery, this.track, this.players);
 
     // Countdown
     if (this.state === 'countdown') {

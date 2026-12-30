@@ -1,7 +1,7 @@
 {
   "name": "Turbo Tour",
   "short_name": "Turbo Tour",
-  "description": "Free 3D car racing game in your browser: open-world free roam, 16 circuits, split-screen, drifting.",
+  "description": "Free 3D car racing game in your browser: open-world free roam, 18 circuits, split-screen, drifting.",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",

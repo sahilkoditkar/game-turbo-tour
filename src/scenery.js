@@ -33,7 +33,7 @@ export function buildScenery(track, quality = 'high') {
   const hAt = (x, z) => track.terrainHeight(x, z);
   const tp = terrainGeo.attributes.position, tint = new Float32Array(tp.count * 3);
   const colA = new THREE.Color(th.ground), colB = new THREE.Color(th.groundAlt), sand = new THREE.Color(0xcdb98a), col = new THREE.Color();
-  const cycle = track.open ? 48 : loopCycle(track.length), kind = COVER[{ desert: 'sand', alpine: 'snow', city: 'paved' }[track.def.theme] || 'grass'];
+  const cycle = track.open ? 48 : loopCycle(track.length), kind = COVER[th.buildings ? 'paved' : { desert: 'sand', alpine: 'snow' }[track.def.theme] || 'grass'];
   for (let i = 0; i < tp.count; i++) tp.setY(i, hAt(tp.getX(i) + cx, tp.getZ(i) + cz));
   terrainGeo.computeVertexNormals();
   const NM = terrainGeo.attributes.normal;
@@ -48,7 +48,7 @@ export function buildScenery(track, quality = 'high') {
     tint[i * 3] = col.r; tint[i * 3 + 1] = col.g; tint[i * 3 + 2] = col.b;
   }, cx, cz);
   terrainGeo.setAttribute('color', new THREE.BufferAttribute(tint, 3));
-  const groundMat = groundMaterial({ rock: { desert: 0xa86f45, alpine: 0x6c6f74, city: 0x34353c }[track.def.theme] ?? 0x827c70 });
+  const groundMat = groundMaterial({ rock: { desert: 0xa86f45, alpine: 0x6c6f74, city: 0x34353c, downtown: 0x77767a }[track.def.theme] ?? 0x827c70 });
   const terrain = new THREE.Mesh(terrainGeo, groundMat);
   terrain.position.set(cx, 0, cz);
   terrain.receiveShadow = true;
@@ -130,19 +130,22 @@ export function buildScenery(track, quality = 'high') {
 
   // Buildings for city theme
   if (th.buildings) {
-    const boxes = [];
+    const boxes = track.def.blocks ? streetFront(track, rand, hAt) : [], front = boxes.length;
     let tries = 0;
-    while (boxes.length < Math.round(Math.min(400, (highQ ? 140 : 60) * Math.max(1, (extent + 500) * (extent + 500) / (1500 * 1500)))) && tries < 6000) {
+    while (boxes.length - front < Math.round(Math.min(400, (highQ ? 140 : 60) * Math.max(1, (extent + 500) * (extent + 500) / (1500 * 1500)))) && tries < 6000) {
       tries++;
-      const x = cx + (rand() - 0.5) * (extent + 420);
-      const z = cz + (rand() - 0.5) * (extent + 420);
+      let x = cx + (rand() - 0.5) * (extent + 420), z = cz + (rand() - 0.5) * (extent + 420);
+      if (track.open) {    // across town: only the blocks near the route
+        const s = track.samples[Math.floor(rand() * track.count)], off = (rand() < 0.5 ? -1 : 1) * (60 + rand() * 170);
+        x = s.p.x + s.n.x * off; z = s.p.z + s.n.z * off;
+      }
       const w = 14 + rand() * 22, d = 14 + rand() * 22;
       if (!farFromTrack(x, z, track.wallOffset + Math.max(w, d) * 0.75 + 4)) continue;
-      if (boxes.some(o => Math.abs(o.x - x) < (o.w + w) / 2 + 3 && Math.abs(o.z - z) < (o.d + d) / 2 + 3)) continue;
+      if (boxes.some(o => o.rot ? Math.hypot(o.x - x, o.z - z) < (Math.hypot(o.w, o.d) + Math.hypot(w, d)) / 2 : Math.abs(o.x - x) < (o.w + w) / 2 + 3 && Math.abs(o.z - z) < (o.d + d) / 2 + 3)) continue;
       boxes.push({ x, z, w, d, h: 18 + rand() * 90, hue: rand(), y: hAt(x, z) });
     }
-    addBuildings(g, boxes, rand);
-    addStreetLights(g, track, highQ);
+    addBuildings(g, boxes, rand, th.night);
+    addStreetLights(g, track, highQ, th.night);
   }
 
   // Grandstand near start line
@@ -175,36 +178,70 @@ export function buildScenery(track, quality = 'high') {
   return g;
 }
 
+/** A row of buildings down each side of the road, turned to face it, with a gap here and there. */
+function streetFront(track, rand, hAt) {
+  const out = [], n = track.count;
+  // corners and edge middles of a footprint, for keeping clear of every part of the track
+  const clear = (x, z, w, d, rot, gap) => {
+    const c = Math.cos(rot), s = Math.sin(rot);
+    for (const [a, b] of [[-1, -1], [1, -1], [-1, 1], [1, 1], [0, -1], [0, 1], [-1, 0], [1, 0], [0, 0]]) {
+      const lx = a * w / 2, lz = b * d / 2, near = track.nearestGlobal(x + lx * c + lz * s, z - lx * s + lz * c);
+      if (near.dist < (track.samples[near.idx]?.wall ?? track.wallOffset) + gap) return false;
+    }
+    return true;
+  };
+  for (const side of [-1, 1]) {
+    let at = 20 + rand() * 20;
+    while (at < track.length - 20) {
+      const w = 18 + rand() * 20, d = 16 + rand() * 16, i = Math.min(n - 1, Math.round((at + w / 2) / track.spacing)), s = track.samples[i];
+      at += w + 2;
+      if (rand() < 0.1) { at += 14; continue; }                 // a side street
+      if (side < 0 && (i < 32 || i > n - 32)) continue;          // the grandstand
+      const off = s.wall + 7 + d / 2, x = s.p.x + s.n.x * side * off, z = s.p.z + s.n.z * side * off;
+      if (!clear(x, z, w, d, s.heading + Math.PI / 2, 4)) continue;
+      const r = Math.hypot(w, d) / 2;
+      if (out.some((o) => Math.hypot(o.x - x, o.z - z) < (o.r + r) * 0.78)) continue;
+      out.push({ x, z, w, d, r, rot: s.heading + Math.PI / 2, h: 14 + rand() * rand() * 95, hue: rand(), y: hAt(x, z) });
+    }
+  }
+  return out;
+}
+
 const NEON = [0xff2d95, 0x00e5ff, 0xb46bff, 0xff8a00, 0x39ff88];
 
 /**
- * Night towers: dark blocks with lit rooms (see facade.js), neon strips round the roof line and
- * up a corner, and neon signs. The strips and signs skip tone mapping so they stay vivid, and
- * are merged into one mesh per colour; all the towers are one mesh.
+ * Towers. At night: dark blocks with lit rooms (see facade.js), neon strips round the roof line
+ * and up a corner, and neon signs. The strips and signs skip tone mapping so they stay vivid, and
+ * are merged into one mesh per colour; all the towers are one mesh. By day: painted walls, and
+ * the signs are plain boards.
  */
-function addBuildings(g, boxes, rand) {
-  const towerMat = facadeMaterial('office', { night: true }), roofMat = new THREE.MeshStandardMaterial({ color: 0x1a1c24, roughness: 1 });
+function addBuildings(g, boxes, rand, night = true) {
+  const towerMat = facadeMaterial('office', { night }), roofMat = new THREE.MeshStandardMaterial({ color: night ? 0x1a1c24 : 0x6f6e70, roughness: 1 });
   const towers = [], roofs = [];
-  const neonMats = NEON.map(c => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.7), toneMapped: false }));
+  const neonMats = NEON.map(c => night ? new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.7), toneMapped: false }) : new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 }));
   const glowHolder = new THREE.Group();
-  const strip = (w, h, d, x, y, z, ci) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), neonMats[ci]); m.position.set(x, y, z); glowHolder.add(m); };
-  for (const bx of boxes) {
+  let block = glowHolder;      // signs and strips are placed in their building's own frame
+  const strip = (w, h, d, x, y, z, ci) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), neonMats[ci]); m.position.set(x, y, z); block.add(m); };
+  for (const b of boxes) {
+    const bx = { ...b, x: 0, z: 0 }, turn = b.rot || 0;
+    const put = (geo) => { if (turn) geo.rotateY(turn); return geo.translate(b.x, 0, b.z); };
+    block = new THREE.Group(); block.position.set(b.x, 0, b.z); block.rotation.y = turn; glowHolder.add(block);
     const y0 = bx.y || 0;
     const box = facadeUV(new THREE.BoxGeometry(bx.w, bx.h + 4, bx.d), bx.w, bx.h + 4, bx.d, 'office', Math.floor(rand() * 997));
     box.translate(bx.x, y0 + bx.h / 2 - 2, bx.z);
-    towers.push(box);
+    towers.push(put(box));
     const hut = new THREE.BoxGeometry(bx.w * 0.4, 3, bx.d * 0.35), lid = new THREE.BoxGeometry(bx.w + 0.5, 1, bx.d + 0.5);
     hut.translate(bx.x + (bx.hue - 0.5) * bx.w * 0.4, y0 + bx.h + 1.5, bx.z); lid.translate(bx.x, y0 + bx.h - 0.2, bx.z);
-    roofs.push(hut, lid);
+    roofs.push(put(hut), put(lid));
     const ci = Math.floor(rand() * NEON.length), top = y0 + bx.h + 0.5;
-    if (rand() < 0.6) {   // neon outline round the roof
+    if (rand() < (night ? 0.6 : 0)) {   // neon outline round the roof
       const t = 0.5;
       strip(bx.w + 1.4, t, t, bx.x, top, bx.z + bx.d / 2 + 0.45, ci);
       strip(bx.w + 1.4, t, t, bx.x, top, bx.z - bx.d / 2 - 0.45, ci);
       strip(t, t, bx.d + 1.4, bx.x + bx.w / 2 + 0.45, top, bx.z, ci);
       strip(t, t, bx.d + 1.4, bx.x - bx.w / 2 - 0.45, top, bx.z, ci);
     }
-    if (rand() < 0.3) {   // a strip up one corner
+    if (rand() < (night ? 0.3 : 0)) {   // a strip up one corner
       const sx = rand() < 0.5 ? 1 : -1, sz = rand() < 0.5 ? 1 : -1;
       strip(0.3, bx.h + 2, 0.3, bx.x + sx * bx.w / 2, y0 + bx.h / 2, bx.z + sz * bx.d / 2, ci);
     }
@@ -218,6 +255,7 @@ function addBuildings(g, boxes, rand) {
   }
   if (towers.length) g.add(new THREE.Mesh(concatGeometries(towers), towerMat), new THREE.Mesh(concatGeometries(roofs), roofMat));
   mergeByMaterial(glowHolder);
+  for (const c of [...glowHolder.children]) if (c.isGroup) c.removeFromParent();   // the buildings' frames, empty now
   glowHolder.traverse(o => { if (o.isMesh) o.castShadow = false; });
   g.add(glowHolder);
 }
@@ -261,14 +299,15 @@ function glowTexture() {
 /**
  * Street lamps on arms over the road, each with a glowing head, a soft halo and a pool of
  * light on the tarmac (additive decals, so the road reads without dozens of real lights).
+ * g.userData.lamps: where real lights belong; moveLamps keeps a few of them near each player.
  */
-function addStreetLights(g, track, highQ) {
+function addStreetLights(g, track, highQ, night = true) {
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x3a3f52, roughness: 0.5, metalness: 0.4 });
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff1d0, toneMapped: false });
+  const headMat = night ? new THREE.MeshBasicMaterial({ color: 0xfff1d0, toneMapped: false }) : poleMat;
   const glowTex = glowTexture();
   const haloMat = new THREE.SpriteMaterial({ map: glowTex, color: 0xffc46b, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
   const holder = new THREE.Group();
-  const pools = [];
+  const pools = [], lamps = g.userData.lamps = [];
   const step = 16;
   for (let i = 0; i < track.count; i += step) {
     const s = track.samples[i];
@@ -281,22 +320,26 @@ function addStreetLights(g, track, highQ) {
     arm.position.set((bx + hx) / 2, y + 7.9, (bz + hz) / 2); arm.lookAt(hx, y + 7.9, hz); holder.add(arm);
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.18, 0.45), headMat);
     head.position.set(hx, y + 7.75, hz); head.rotation.y = s.heading + Math.PI / 2; holder.add(head);
+    if (!night) continue;      // not lit yet
     const halo = new THREE.Sprite(haloMat); halo.position.set(hx, y + 7.6, hz); halo.scale.set(5, 5, 1); g.add(halo);
-    pools.push([hx, y + 0.17, hz]);
+    pools.push([hx, hz, i]);
     if (highQ && (Math.floor(i / step) % 4 === 0)) {
-      const pl = new THREE.PointLight(0xffc46b, 70, 40, 2);
-      pl.position.set(hx, y + 7, hz);
-      g.add(pl);
+      lamps.push({ i, x: hx, y: y + 7, z: hz });
     }
   }
   mergeByMaterial(holder);
   g.add(holder);
-  // light pools: one mesh of flat quads
+  if (!night) return;
+  // light pools: one mesh, each pool laid along the road in two halves so it follows the hills
   const R = 11, pos = [], uv = [], idx = [];
-  pools.forEach(([x, y, z], k) => {
-    pos.push(x - R, y, z - R, x + R, y, z - R, x + R, y, z + R, x - R, y, z + R);
-    uv.push(0, 0, 1, 0, 1, 1, 0, 1);
-    const o = k * 4; idx.push(o, o + 2, o + 1, o, o + 3, o + 2);
+  const reach = Math.round(R / track.spacing);
+  pools.forEach(([x, z, i], k) => {
+    const { t, n } = track.samples[i];
+    for (const along of [-1, 0, 1]) {
+      const y = track.samples[track.wrap(i + along * reach)].p.y + 0.17;
+      for (const across of [-1, 1]) { pos.push(x + (t.x * along + n.x * across) * R, y, z + (t.z * along + n.z * across) * R); uv.push((across + 1) / 2, (along + 1) / 2); }
+    }
+    const o = k * 6; for (const q of [o, o + 2]) idx.push(q, q + 2, q + 1, q + 1, q + 2, q + 3);
   });
   const pg = new THREE.BufferGeometry();
   pg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -305,6 +348,26 @@ function addStreetLights(g, track, highQ) {
   const pool = new THREE.Mesh(pg, new THREE.MeshBasicMaterial({ map: glowTex, color: 0xc08a48, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 }));
   pool.renderOrder = 1;
   g.add(pool);
+}
+
+const NEAR = 6;      // real lamp lights per player
+
+/** The real lights behind the street lamps: NEAR for each player. Call moveLamps every frame. */
+export function lampLights(scenery, players) {
+  return scenery.userData.lamps?.length ? Array.from({ length: players * Math.min(NEAR, scenery.userData.lamps.length) }, () => new THREE.PointLight(0xffc46b, 70, 40, 2)) : [];
+}
+
+/** Put the lights on the lamps round each player: the one just passed, and the next ones ahead. They are all alike, so a swap far away does not show. */
+export function moveLamps(lights, scenery, track, cars) {
+  const L = scenery.userData.lamps, per = lights.length / cars.length;
+  cars.forEach((car, p) => {
+    let at = 0;
+    while (at < L.length - 1 && L[at + 1].i <= car.trackIdx) at++;
+    for (let k = 0; k < per; k++) {
+      const lamp = L[track.open ? Math.min(L.length - per, at) + k : (at + k) % L.length];
+      lights[p * per + k].position.set(lamp.x, lamp.y, lamp.z);
+    }
+  });
 }
 
 function buildGrandstand(th, rand) {
