@@ -26,7 +26,7 @@ export class Race {
     await tick('Building the circuit', 0.15);
     const race = new Race(o);
     await tick('Warming up the graphics', 0.7);
-    await compile(o.renderer, race.scene, race.cameras[0]);
+    await compile(o.renderer, race.scene, race.cameras[0], () => tick('Warming up the graphics', 0.8));
     race.render();
     await tick('Ready', 1);
     race._setupAudio();

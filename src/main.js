@@ -7,7 +7,7 @@ import { Loading, paint } from './loading.js';
 import { disposeCarMesh } from './carmodels.js';
 import { cameraPrefs, VIEWS } from './scenekit.js';
 import { setupRenderer } from './look.js';
-import { setFinish, drawViews } from './post.js';
+import { setFinish, drawViews, compile } from './post.js';
 import { studioEnvironment, studioFloor, mirrorImage } from './studio.js';
 import { TIERS, LEVELS, guessLevel, gpuName, Governor } from './quality.js';
 import { setUnits, speedUnit } from './format.js';
@@ -118,15 +118,21 @@ class App {
       this.ui.crash({ title: 'The graphics card took a break', text: 'The browser lost its connection to the graphics card. Your progress is saved: reload to carry on.' });
     });
 
-    this._buildIdleScene();
     this.ui.mainMenu();
     if (loadStatus === 'backup') this.ui.toast('Your save was damaged, so the last good one was loaded.', 7000);
     if (loadStatus === 'lost') this.ui.toast('Your save could not be read. A copy is kept in this browser; you are starting fresh.', 8000);
     this.loading.hide();
     this.renderer.setAnimationLoop((now) => this._safeFrame(now));
+    this.onResize();
+    this._openIdleScene();
     // fetch the driving code while the player reads the menu, so Play starts at once
     const idle = window.requestIdleCallback || ((f) => setTimeout(f, 400));
-    idle(() => { for (const load of Object.values(modules)) load().catch(() => { /* fetched again when it is needed */ }); });
+    idle(async () => {
+      for (const load of Object.values(modules)) load().catch(() => { /* fetched again when it is needed */ });
+      // the textures every place shares, one per quiet moment
+      const quiet = () => new Promise((r) => idle(r));
+      import('./textures.js').then((t) => t.warmTextures(quiet, this.level())).catch(() => { /* made when they are needed */ });
+    });
   }
 
   /** The race or the world that is running, if any. */
@@ -188,6 +194,15 @@ class App {
     if (this.horizon && !this.race) this.horizon.saveState(); else this.save();
   }
 
+  /** The menu is on screen first; the showroom behind it follows, a piece at a time so buttons keep working. */
+  async _openIdleScene() {
+    await paint();
+    this._buildIdleScene();
+    await this.idle.loaded;
+    await compile(this.renderer, this.idle.scene, this.idle.camera, paint);
+    this.idle.ready = true;
+  }
+
   // A showroom with the player's current car, shown behind the menus.
   _buildIdleScene() {
     const scene = new THREE.Scene();
@@ -214,7 +229,7 @@ class App {
     // the model loads asynchronously: if another refresh starts before it lands, only the
     // latest one adds its car (otherwise two calls in a row would stack two cars)
     const token = this.idle.token = (this.idle.token || 0) + 1;
-    import('./car.js').then(({ buildCarMesh }) => {
+    this.idle.loaded = import('./car.js').then(({ buildCarMesh }) => {
       if (token !== this.idle.token) return;
       const car = getCar(this.profile.selected);
       const m = buildCarMesh(car.shape, PLAYER_COLORS[paintOf(this.profile)]);
@@ -338,7 +353,7 @@ class App {
         if (this.garage3d) { this.garage3d.update(dt); this.garage3d.render(); }   // inside a garage: its room instead of the island
         else if (this.horizon && !this.busy && (!this.paused || this.dirty)) { this.dirty = false; this.horizon.render(); }
       }
-    } else if (this.idle && !document.hidden) {
+    } else if (this.idle && this.idle.ready && !document.hidden) {
       this.idle.t += dt;
       this.idle.pivot.rotation.y = 0.55 + (cameraPrefs.calm ? 0 : this.idle.t * 0.35);
       // keep the car clear of the menu: on the right, or above it on an upright phone

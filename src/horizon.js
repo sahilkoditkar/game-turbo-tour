@@ -125,7 +125,7 @@ export class Horizon {
     await tick('Drawing the map', 0.82);
     terrainLayer(this.world);        // the radar's and the map's background: made here, not on the first frame
     await tick('Warming up the graphics', 0.9);
-    await compile(this.renderer, this.scene, this.camera);
+    await compile(this.renderer, this.scene, this.camera, () => tick('Warming up the graphics', 0.93));
     this.render();                   // the first frame uploads every buffer and texture: behind the loading screen
     await tick('Ready', 1);
     this._setupAudio();

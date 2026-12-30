@@ -187,7 +187,7 @@ vendor/three.module.min.js  Three.js r170, the file from the npm package, so no 
 src/main.js           app state machine, render loop, race lifecycle
 src/race.js           race manager: physics loop, collisions, laps, ranking, split-screen rendering
 src/car.js            car physics
-src/carmodels.js      the ten car models (proportions, lights, aero, liveries)
+src/carmodels.js      the twelve car models (proportions, lights, aero, liveries)
 src/carkit.js         procedural body toolkit: lofted shells, arch cut-outs, surface panels, wheels
 showroom.html         turntable viewer for every car (drag to orbit, pick colours)
 src/garage3d.js       the 3D garage rooms (dealer showroom, Festival HQ, tuning shop) behind the garage menus
@@ -197,7 +197,16 @@ assets/               favicons, app icons and og-image.png (1200x630 social prev
 src/ai.js             AI driver behaviour
 src/track.js          spline sampling, road/curb/barrier geometry, track queries
 src/tracks.js         track definitions (control points, incl. real-circuit-inspired layouts) and themes
-src/scenery.js        ground, trees, buildings, mountains, grandstand, sponsor boards
+src/scenery.js        a circuit's surroundings: land, trees, towers, grandstand, sponsor boards
+src/look.js           tone curve, haze and sun direction shared by every scene
+src/sky.js            painted sky with clouds, mountains and skylines on the horizon
+src/ground.js         the look of grass, sand, rock, snow, paving, asphalt and its lines, curbs, barriers
+src/water.js          the sea: waves, foam, depth
+src/nature.js         trees, bushes, rocks and grass, swaying in the wind
+src/facade.js         walls, windows and shopfronts of every building
+src/textures.js       the shared detail textures, computed at start-up
+src/studio.js         light boxes and mirror floor for parked cars (menu, garages, car page)
+src/post.js           High only: glow around bright things, then the tone curve
 src/hud.js            per-player HUD and minimap
 src/ui.js             menus: main, career, garage, pause, results, dialogs
 src/setup.js          race set-up screen        src/settings.js   settings, touch options, save data

@@ -95,12 +95,21 @@ export function setFinish(renderer, on) {
   else if (!on && post) { post.dispose(); post = null; }
 }
 
-/** Compile a scene's shaders the way they will be drawn (the finishing step needs its own versions). */
-export function compile(renderer, scene, camera) {
+/**
+ * Compile a scene's shaders the way they will be drawn (the finishing step needs its own
+ * versions). Where the browser cannot do that in the background, waiting for them is split
+ * up, with `tick` awaited in between, so that the page does not freeze.
+ */
+export async function compile(renderer, scene, camera, tick) {
   if (post) { post._resize(); renderer.setRenderTarget(post.hdr); }
   const done = renderer.compileAsync(scene, camera);
   renderer.setRenderTarget(null);
-  return done;
+  await done;
+  let t = performance.now();
+  for (const p of [...renderer.info.programs]) {
+    p.getUniforms();      // waits until this one is linked
+    if (performance.now() - t > 30) { await tick(); t = performance.now(); }
+  }
 }
 
 /** Draw views [{ scene, camera, x, y, w, h }] with the finishing step, or straight to the screen without it. */
