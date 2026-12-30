@@ -26,17 +26,17 @@ website, so it is hosted directly on GitHub Pages (or any static host).
   Frost Point…), a cove and a bay. Six regions: Meadowvale farmland, Pinewood Hills forest, Red Mesa Flats
   desert, the Frostpeak alpine pass, the Azure Shore and Turbo City, whose streets bend and run on uneven
   blocks (two stop short at T-junctions), with buildings turned to face their street and seven roads in
-  and out. Twenty-eight roads from a four-lane highway ring and the Shoreline Highway round the coast down
-  to gravel trails, all joined into one network: every road meets another at a real junction, where
+  and out. Thirty-five roads from two highway rings (the Island Ring inland, and the 20 km Shoreline Highway all
+  the way round by the sea, on a shelf along the cliffs in the north) down to gravel trails, all joined into one network: every road meets another at a real junction, where
   both surfaces match across the whole crossing and the markings and kerbs stop at its edge. Three
-  rivers run from the hills to the sea, one of them through a lake, under ten bridges: steel arches on
+  rivers run from the hills to the sea, one of them through a lake, under twelve bridges: steel arches on
   the big roads, stone arches in the lanes, timber trestles on the tracks. A lighthouse stands on each
   of five headlands with its light sweeping round. Outside
   the city the roadsides are lived in: villages, farms with barns, silos and hay bales, forest cabins,
   desert shacks and a water tower, mountain lodges, beach huts and lifeguard towers, gas stations,
   billboards, utility poles, boulders, and green direction signs before every junction. Every circuit and stage
   is placed in the world as a drive-up event: roll onto its ring and press Enter to race it against
-  Dynamic AI, with prize money and XP. Ten speed traps, six drift zones, four speed zones and forty bonus
+  Dynamic AI, with prize money and XP. Thirteen speed traps, six drift zones, five speed zones and forty bonus
   boards give star ratings and XP; levels pay out credits. The full-screen map (M) works like the ones
   in Forza Horizon or GTA: shaded terrain, city blocks, road and region names, drag to pan and scroll or
   pinch to zoom, filters per marker type, and a waypoint on any marker or any point on a road. The GPS

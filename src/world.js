@@ -92,6 +92,9 @@ export function mulberry32(a) {
   };
 }
 
+/** Height of the shelf along the sea where the land behind it is high (m). */
+const SHELF = 36;
+
 /**
  * Wide arcade roads: country roads become four lanes, lanes and city streets get room
  * for two proper lanes, dirt trails a little more; the highways are already wide.
@@ -184,7 +187,9 @@ export class World {
     if (w.city > 0.001) h += w.city * (2 + 1.5 * fbm(x, z, 300, 2, 9));
     if (w.coast > 0.001) h += w.coast * (3 + 5 * fbm(x, z, 500, 3, 10));
     // the shore: drop into the sea all round the island
-    const sea = 1 - smoothstep(-140, 220, coastDist(x, z));
+    const cd = coastDist(x, z), sea = 1 - smoothstep(-140, 220, cd);
+    // high ground stops short of the sea at a shelf along the cliffs: Shoreline Highway runs on it
+    if (h > SHELF && cd < 480) h = SHELF + (h - SHELF) * (0.12 + 0.88 * smoothstep(260, 480, cd));
     h = h * (1 - sea) + (SEA_LEVEL - 7) * sea;
     return h;
   }
