@@ -35,8 +35,10 @@ const NOISE_FRAG = /* glsl */`
     gl_FragColor = vec4(a * 0.6 + b * 0.28 + c * 0.12, b * 0.55 + c * 0.3 + d * 0.15, a, n);
   }`;
 
-const SPAN = 84000, BASE = 1150, THICK = 1900;     // metres: width of the map of clouds, height of their undersides, and of the tallest
-const glsl = (v) => v.toFixed(1);
+const SIZE = 0.66;       // how big a cloud is, all its parts together: 1 = up to 1900 m tall
+const COVER = 0.12;      // how much open sky there is between them: higher = more
+const SPAN = 84000, BASE = 1150, THICK = 1900 * SIZE;     // metres: width of the map of clouds, height of their undersides, and of the tallest
+const glsl = (v) => v.toFixed(1), part = (v) => glsl(v * SIZE);
 
 // The map: how much cloud stands over each place. Below 0 = clear, 1 = the middle of a tall one.
 const MAP_FRAG = /* glsl */`
@@ -49,8 +51,9 @@ const MAP_FRAG = /* glsl */`
   void main() {
     vec2 p = (vUv - 0.5) * ${glsl(SPAN)}, sun = p - uSunDir.xz * (${glsl(BASE * 1.35)} / uSunDir.y);
     p += uSeed * vec2(1733.0, 911.0);
-    float field = texture(uNoise, vec3(p / 31000.0, 0.37)).a, blob = texture(uNoise, vec3(p / 9700.0, 0.11 + uSeed * 0.07)).b, small = texture(uNoise, vec3(p / 4300.0, 0.63)).b;
-    float m = ((field - 0.5) * 2.0 + blob * 0.95 + small * 0.2 - 1.03 + uCover * 0.68) * 2.0;
+    float field = texture(uNoise, vec3(p / ${part(31000)}, 0.37)).a, blob = texture(uNoise, vec3(p / ${part(9700)}, 0.11 + uSeed * 0.07)).b, small = texture(uNoise, vec3(p / ${part(4300)}, 0.63)).b;
+    float m = ((field - 0.5) * 2.0 + blob * 0.95 + small * 0.2 - ${(1.03 + COVER).toFixed(3)} + uCover * 0.68) * 2.0;
+    m *= m > 0.0 ? smoothstep(0.0, 0.55, m) : 1.0;      // no crumbs: a cloud is a proper one or not there
     gl_FragColor = vec4(m - 1.1 * exp(-dot(sun, sun) / 1.7e6));     // none in front of the sun: the land below is in sunlight
   }`;
 
@@ -103,12 +106,12 @@ export const CLOUDS = /* glsl */`
     float m = min(textureLod(uMap, p.xz / ${glsl(SPAN)} + 0.5, 0.0).r, 1.0);
     float d = m - h * (0.55 + 0.75 * h) - 0.12;
     if (d < -0.25) return d;
-    float r = 1.0 - textureLod(uNoise, p / 3700.0 + 0.21, 0.0).r;
+    float r = 1.0 - textureLod(uNoise, p / ${part(3700)} + 0.21, 0.0).r;
     d -= r * 0.8 - 0.2;
     if (fine > 0.0 && abs(d) < 0.3) {
       // small billows on the surface. They swell it rather than cut into it, and fade out where the cloud is thin: cutting leaves crumbs behind
-      vec3 q = p + (textureLod(uNoise, p / 1900.0, 0.0).rgb - vec3(0.42)) * 160.0;
-      d += ((textureLod(uNoise, q / 1500.0, 0.0).g - 0.5) * 0.34 + (textureLod(uNoise, q / 520.0, 0.0).g - 0.5) * 0.12) * smoothstep(-0.14, 0.1, d);
+      vec3 q = p + (textureLod(uNoise, p / ${part(1900)}, 0.0).rgb - vec3(0.42)) * ${part(160)};
+      d += ((textureLod(uNoise, q / ${part(1500)}, 0.0).g - 0.5) * 0.34 + (textureLod(uNoise, q / ${part(520)}, 0.0).g - 0.5) * 0.12) * smoothstep(-0.14, 0.1, d);
     }
     return min(d, (h - r * 0.07) * 9.0 + 0.1);      // flat underneath
   }
@@ -120,13 +123,13 @@ export const CLOUDS = /* glsl */`
     float ph[3]; ph[0] = mix(hg(cs, 0.72), hg(cs, -0.25), 0.55); ph[1] = mix(hg(cs, 0.36), hg(cs, -0.12), 0.5); ph[2] = 1.0;
     for (int i = 0; i < STEPS; i++) {
       if (t > end || trans < 0.015) break;
-      vec3 p = d * t; float fineStep = max(22.0, t * 0.0048), n = body(p, 1.0);
-      if (n <= 0.0) { t += max(fineStep, -n * 480.0); continue; }
-      float h = (p.y - BASE) / THICK, dens = min(n * 7.0, 1.0) * 0.034;
+      vec3 p = d * t; float fineStep = max(${part(24)}, t * 0.0042), n = body(p, 1.0);
+      if (n <= 0.0) { t += max(fineStep, -n * ${part(480)}); continue; }
+      float h = (p.y - BASE) / THICK, dens = min(n * 7.0, 1.0) * ${(0.034 / SIZE).toFixed(4)};
       // towards the sun
-      float tau = 0.0, s = 28.0, at = 0.0;
+      float tau = 0.0, s = ${part(28)}, at = 0.0;
       for (int j = 0; j < 5; j++) { vec3 q = p + uSunDir * (at + s * 0.5); tau += min(max(body(q, j < 1 ? 1.0 : 0.0), 0.0) * 7.0, 1.0) * s; at += s; s *= 2.05; }
-      tau *= 0.034;
+      tau *= ${(0.034 / SIZE).toFixed(4)};
       float sun = ph[0] * exp(-tau) * 1.1 + ph[1] * 0.5 * exp(-tau * 0.34) + ph[2] * 0.3 * exp(-tau * 0.1);
       float up = clamp(h * 1.5 + 0.12, 0.0, 1.0), open = mix(0.55, 1.0, exp(-n * 2.2));
       vec3 c = uCloud * sun * 1.02 + mix(uCloudShade, uHorizon, 0.35) * (0.62 + 0.55 * up) * open;
