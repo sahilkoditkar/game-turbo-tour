@@ -25,8 +25,8 @@ website, so it is hosted directly on GitHub Pages (or any static host).
   all the way round and an irregular coastline of beaches, headlands (Lighthouse Point, Sunset Cape,
   Frost Point…), a cove and a bay. Six regions: Meadowvale farmland, Pinewood Hills forest, Red Mesa Flats
   desert, the snowbound Frostpeak Pass, the Azure Shore and Turbo City, whose streets bend and run on uneven
-  blocks (two stop short at T-junctions), with buildings turned to face their street and seven roads in
-  and out. Thirty-five roads from two highway rings (the Island Ring inland, and the 20 km Shoreline Highway all
+  blocks (two stop short at T-junctions), lined with shops under flats, offices and towers that step back from
+  the street, and with seven roads in and out. Thirty-five roads from two highway rings (the Island Ring inland, and the 20 km Shoreline Highway all
   the way round by the sea, on a shelf along the cliffs in the north) down to gravel trails, all joined into one network: every road meets another at a real junction, where
   both surfaces match across the whole crossing and the markings and kerbs stop at its edge. Three
   rivers run from the hills to the sea, one of them through a lake, under twelve bridges: steel arches on
@@ -231,7 +231,8 @@ src/clouds.js         clouds as lit 3D volumes, drawn into that sky while a scen
 src/ground.js         the look of grass, sand, rock, snow, paving, asphalt and its lines, curbs, barriers
 src/water.js          the sea and the rivers: waves, foam, depth
 src/nature.js         trees, bushes, rocks and grass, swaying in the wind
-src/facade.js         walls, windows and shopfronts of every building
+src/buildings.js      the shapes of city buildings: shop fronts, signs, awnings, towers, roofs
+src/facade.js         walls, windows, the rooms behind them and shop fronts, drawn per pixel
 src/textures.js       the shared detail textures, computed at start-up
 src/studio.js         light boxes and mirror floor for parked cars (menu, garages, car page)
 src/post.js           High only: glow around bright things, then the tone curve

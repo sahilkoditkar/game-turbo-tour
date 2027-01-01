@@ -83,7 +83,7 @@ export const TRACKS = [
   {
     id: 'neon', name: 'Neon City Nights', theme: 'city', difficulty: 4, kind: 'original',
     desc: 'A night street circuit between towers. Tight, technical, unforgiving.',
-    width: 12, elevationAmp: 3,
+    width: 12, blocks: true, elevationAmp: 3,
     points: [
       [0, 0], [180, 0], [300, 40], [325, 140], [245, 195], [125, 170],
       [60, 250], [130, 335], [265, 345], [335, 425], [245, 485],
@@ -109,7 +109,7 @@ export const TRACKS = [
   {
     id: 'skyline', name: 'Skyline Loop', theme: 'city', difficulty: 3, kind: 'original',
     desc: 'The expressway round the towers at midnight: wide, rolling and very fast.',
-    width: 18, elevationAmp: 12,
+    width: 18, blocks: true, elevationAmp: 12,
     points: [
       [0, 0], [210, 0], [420, -28], [590, -105], [745, -90], [815, 50], [760, 195], [620, 262], [480, 232], [352, 268],
       [300, 395], [180, 480], [10, 470], [-90, 372], [-205, 330], [-350, 372], [-485, 300], [-520, 150], [-425, 36], [-215, 2],

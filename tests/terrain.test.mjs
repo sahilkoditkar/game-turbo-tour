@@ -112,7 +112,7 @@ function tour(a, b, each) {
   const route = W.route(a, b), path = route && pathAlong(W, route);
   if (!path || path.n < 40) return;
   const car = newCar(); car.trackIdx = path.idx[0]; car.place(path.x[0], path.z[0], Math.atan2(path.x[1] - path.x[0], path.z[1] - path.z[0]), W.samples[path.idx[0]].p.y);
-  const driver = new Rival({ car, crew: {}, name: '' }); driver.follow(path);
+  const driver = new Rival({ car, crew: {}, name: '', phase: 0 }); driver.follow(path);
   for (let k = 0; k < 120 * 40 && (k % 2 || driver.drive(1 / 60, [])); k++) { const was = car.vf; car.update(1 / 120, { track: W, live: true }); each(car, was); }
 }
 test('turning from one road onto another neither throws the car up nor slows it', () => {
@@ -120,10 +120,12 @@ test('turning from one road onto another neither throws the car up nor slows it'
   for (const i of W.junctions) for (const way of [-70, 70]) {
     const s = W.samples[i], other = W.nearestGlobal(s.p.x + s.n.x * 60 * Math.sign(way), s.p.z + s.n.z * 60 * Math.sign(way));
     if (other.idx < 0 || other.dist > 20 || W.samples[other.idx].road === s.road) continue;
-    let road = null;
+    let road = null, steady = 0;
     tour(W.roadWrap(W.roadOf(i), i + way, true), other.idx, (car, was) => {
       if (road !== null && W.samples[car.trackIdx].road !== road) changes++;
       road = W.samples[car.trackIdx].road;
+      steady = car.rough > 0.35 ? 0 : steady + 1;            // (cutting a corner over the grass is another matter)
+      if (steady < 60) return;
       assert.ok(!car.air && car.landed < 2.5, `thrown up at ${car.pos.x.toFixed(0)}, ${car.pos.z.toFixed(0)}`);
       assert.ok(was < 4 || car.vf > was * 0.9, `slowed at ${car.pos.x.toFixed(0)}, ${car.pos.z.toFixed(0)}`);
     });

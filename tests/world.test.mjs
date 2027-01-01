@@ -94,3 +94,16 @@ test('the city tracks: no pinched corners, and no two parts of a track in each o
     }
   }
 });
+
+test('the city: buildings off the roads and out of each other, shops on every street, towers taller than wide', () => {
+  const near = (b, x, z) => { const c = Math.cos(b.rot), s = Math.sin(b.rot), px = b.x + x * b.hw * c + z * b.hd * s, pz = b.z - x * b.hw * s + z * b.hd * c, n = W.nearestGlobal(px, pz, 3); return n.idx < 0 ? 99 : n.dist - W.samples[n.idx].hw; };
+  const inside = (b, x, z, gap) => { const c = Math.cos(b.rot), s = Math.sin(b.rot), dx = x - b.x, dz = z - b.z; return Math.abs(dx * c - dz * s) < b.hw + gap && Math.abs(dx * s + dz * c) < b.hd + gap; };
+  assert.ok(W.buildings.length > 400 && W.buildings.filter((b) => b.fronts).length > 400, `${W.buildings.length} buildings`);
+  for (const b of W.buildings) {
+    for (const [x, z] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, 1], [1, 0], [0, -1], [-1, 0]]) assert.ok(near(b, x, z) > 4, `a building on the road at ${b.x.toFixed(0)}, ${b.z.toFixed(0)}`);
+    for (const o of W.buildings) if (o !== b) assert.ok(!inside(o, b.x, b.z, 0), `two buildings in one spot at ${b.x.toFixed(0)}, ${b.z.toFixed(0)}`);
+    for (const m of W.markers) assert.ok(!inside(b, m.x, m.z, 2), `${m.name} stands in a building`);
+    if (b.fronts & 1) assert.ok(near(b, 0, 1) < 12, 'shops face the street');
+    if (b.tower) assert.ok(b.h > b.w * 0.9 && b.w < 34, `a squat tower: ${b.w.toFixed(0)} wide, ${b.h.toFixed(0)} high`);
+  }
+});

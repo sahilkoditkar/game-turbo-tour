@@ -9,7 +9,7 @@ import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
 import { buildSky, buildBackdrop } from './sky.js';
 import { addGroundAttributes, groundMaterial, roadMaterial, addDetail } from './ground.js';
-import { facadeMaterial, facadeUV } from './facade.js';
+import { Buildings, buildingMaterials } from './buildings.js';
 import { drawViews, compile, drawn } from './post.js';
 import { warmTextures } from './textures.js';
 import { seaMesh, riverMesh } from './water.js';
@@ -20,7 +20,7 @@ import { fmtSpeed } from './format.js';
 import { terrainLayer } from './worldmap.js';
 import { HorizonHUD } from './horizonhud.js';
 import { Traffic, TRAFFIC_SHAPES } from './traffic.js';
-import { PropKit, mergeByMaterial } from './props.js';
+import { PropKit } from './props.js';
 import { Batcher } from './batcher.js';
 import { getCar, getSeries, PLAYER_COLORS } from './data.js';
 import { getTrack } from './tracks.js';
@@ -643,7 +643,7 @@ export class Horizon {
     }
 
     // City blocks: buildings on lots between the streets
-    if (inCity) { this._buildCityLots(chunk, x0, z0); yield; }
+    if (inCity) { yield* this._buildCityLots(chunk, x0, z0); yield; }
     // Roadside props; the solid ones join the chunk's colliders
     const props = this.propsByChunk.get(this._chunkKey(cx, cz));
     if (props) {
@@ -659,31 +659,24 @@ export class Horizon {
     return chunk;
   }
 
-  _buildCityLots(chunk, x0, z0) {
+  *_buildCityLots(chunk, x0, z0) {
     const W = this.world;
-    if (!this.facadeMats) {
-      this.facadeMats = { office: facadeMaterial('office'), shop: facadeMaterial('shop'), warehouse: facadeMaterial('shed') };
-      this.roofMat = addDetail(new THREE.MeshStandardMaterial({ color: 0x77787a, roughness: 1 }), { mix: [0, 0.6, 0.4], amount: 0.5 });
-      this.plantMat = new THREE.MeshStandardMaterial({ color: 0xa8abae, roughness: 0.6, metalness: 0.3 });   // machines on the roofs
-      for (const m of [...Object.values(this.facadeMats), this.roofMat, this.plantMat]) m.userData.shared = true;   // reused by every city chunk
+    if (!this.cityMats) {
+      this.cityMats = buildingMaterials(false, this.highQ);
+      for (const m of Object.values(this.cityMats)) m.userData.shared = true;   // reused by every city chunk
     }
-    const holder = new THREE.Group();   // merged per material below: one draw call per facade
+    const B = new Buildings({ detail: this.highQ });
     for (const b of W.buildings) {
       if (Math.abs(b.x - x0) > CHUNK / 2 || Math.abs(b.z - z0) > CHUNK / 2) continue;
-      const { w, d, h } = b;
-      const geo = new THREE.BoxGeometry(w, h, d);
-      const style = this.facadeMats[b.style] ? b.style : 'office', facade = this.facadeMats[style], seed = Math.floor(b.mat * 997);
-      facadeUV(geo, w, h, d, style === 'warehouse' ? 'shed' : style, seed);
-      const m = new THREE.Mesh(geo, [facade, facade, this.roofMat, this.roofMat, facade, facade]);
-      const gy = W.terrainHeight(b.x, b.z);
-      m.position.set(b.x, gy + h / 2 - 0.4, b.z);
-      m.rotation.y = b.rot;
-      holder.add(m);
-      this._roof(m, w, d, h, style, seed);
+      // its doorsteps are level with the highest ground along its shop fronts
+      const cos = Math.cos(b.rot), sin = Math.sin(b.rot);
+      let y = W.groundAt(b.x, b.z);
+      for (let f = 0; f < 4; f++) if (b.fronts >> f & 1) for (const k of [-1, 0, 1]) { const [lx, lz] = f % 2 ? [f === 1 ? b.hw : -b.hw, k * b.hd] : [k * b.hw, f ? -b.hd : b.hd]; y = Math.max(y, W.groundAt(b.x + lx * cos + lz * sin, b.z - lx * sin + lz * cos)); }
+      B.add({ ...b, y: y + 0.03, seed: b.mat });
       chunk.buildings.push(b);
+      if (chunk.buildings.length % 4 === 0) yield;
     }
-    mergeByMaterial(chunk.group, holder);
-    holder.traverse(o => { if (o.isMesh) o.geometry.dispose(); });
+    for (const m of B.meshes(this.cityMats)) chunk.group.add(m);
     // the squares: a ring of trees round each one
     const trees = [];
     for (const q of W.plazas) {
@@ -696,19 +689,6 @@ export class Horizon {
     }
     const park = vegetationMesh([['park', trees, 'trees']], this.highQ);
     if (park) chunk.group.add(park);
-  }
-
-  /** The edge round a flat roof and what stands on it (children of the building `m`). */
-  _roof(m, w, d, h, style, seed) {
-    const add = (sx, sy, sz, x, y, z, mat) => { const o = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat); o.position.set(x, h / 2 + y, z); m.add(o); };
-    const t = 0.4, up = style === 'office' ? 1.1 : 0.7, r = (k) => ((seed * (k * 2 + 7) * 13) % 101) / 101;
-    for (const s of [-1, 1]) { add(w + t, up, t, 0, up / 2 - 0.3, s * d / 2, this.roofMat); add(t, up, d + t, s * w / 2, up / 2 - 0.3, 0, this.roofMat); }
-    if (style === 'office') {
-      add(w * (0.25 + r(1) * 0.2), 3.2, d * (0.25 + r(2) * 0.2), (r(3) - 0.5) * w * 0.35, 1.6, (r(4) - 0.5) * d * 0.35, this.roofMat);
-      if (h > 40) add(0.25, 9 + r(5) * 8, 0.25, (r(3) - 0.5) * w * 0.35, 7, (r(4) - 0.5) * d * 0.35, this.plantMat);
-    }
-    const n = style === 'warehouse' ? 4 : 3;
-    for (let i = 0; i < n; i++) add(1.8 + r(i + 6) * 1.6, 1.2, 1.6, (r(i + 10) - 0.5) * w * 0.7, 0.6, (r(i + 14) - 0.5) * d * 0.7, this.plantMat);
   }
 
   // ------------------------------------------------------------ Game loop
@@ -1217,7 +1197,7 @@ export class Horizon {
     // materials shared between chunks are only reachable through loaded chunks: free them
     // directly in case none of the chunks that use them is loaded now
     this.propKit.dispose();
-    for (const m of [...Object.values(this.facadeMats || {}), this.roofMat, this.plantMat]) m?.dispose();
+    for (const m of Object.values(this.cityMats || {})) { m.map?.dispose(); m.dispose(); }
     releaseShadowTextures(this.renderer);
   }
 }

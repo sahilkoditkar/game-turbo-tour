@@ -602,7 +602,7 @@ export class World {
     for (let k = 0; k < N; k++) orig[k] = this.samples[road.i0 + k].p.y;
     const corr = new Float32Array(N), inZone = new Uint8Array(N);
     const edge = Z.map(() => ({ a: null, b: null }));
-    Z.forEach((z, zi) => {
+    Z.forEach((z) => {
       for (const [k, v] of z.ys) {
         const s = this.samples[road.i0 + k];
         corr[k] = v.y - orig[k]; inZone[k] = 1;
@@ -1094,13 +1094,13 @@ export class World {
 
   // ------------------------------------------------------------ City
   /**
-   * Buildings on whatever land the city's streets leave free, each turned to face its
-   * nearest street and kept a pavement's width off every road. A loose grid sets the
-   * general layout, then an infill sweep puts a building (a smaller one if need be) in
-   * every spot still big enough for one, so blocks are packed with an even gap between
-   * buildings, except for a few small tree-lined squares (CITY_PLAZAS). Taller towards
-   * the centre; the outskirts, one row along the outside of the outer streets, are low
-   * warehouses (all along the coast side) and shops. Shared by the 3D world and the maps.
+   * The city: a row of buildings along both sides of every street, standing shoulder to shoulder
+   * with their shop fronts at the pavement (an alley here and there), then bigger ones in the
+   * middle of the blocks where there is room. Tall in the centre; the outskirts, one row along
+   * the outside of the outer streets, are warehouses (all along the coast side) and low shops.
+   * A few small tree-lined squares stay open (CITY_PLAZAS). Shared by the 3D world and the maps.
+   * Each building: { x, z, w (along the street), d, h, hw, hd, r, rot (its front faces (sin rot,
+   * cos rot)), mat (0..1, its look), style, tower, fronts (sides with shops, see buildings.js) }.
    */
   _buildCity() {
     this.buildings = [];
@@ -1108,47 +1108,67 @@ export class World {
       const c = [cityNode(i, j), cityNode(i + 1, j), cityNode(i, j + 1), cityNode(i + 1, j + 1)];
       return { x: c.reduce((a, p) => a + p[0], 0) / 4, z: c.reduce((a, p) => a + p[1], 0) / 4, r: 30 };
     });
-    const SCALE = 1.9;                  // footprint size (the grid spreads out to match)
-    const GAP = 5;                      // clear ground between neighbouring buildings
-    const M = CITY_OUTSKIRTS;
-    /** Put a building here if it fits; true if it did. */
-    const tryPlace = (x, z, w, d, hr, mat) => {
-      const near = this.nearestGlobal(x, z, 3);
-      if (near.idx < 0) return false;
-      const s = this.samples[near.idx];
-      const half = Math.hypot(w, d) / 2;
-      if (near.dist - s.hw - 4.5 < half * 0.78) return false;          // keep a pavement's width off the road
-      // the outskirts are one row along each side: none diagonally past the rounded corners
-      const outX = x < CITY.x0 || x > CITY.x1, outZ = z < CITY.z0 || z > CITY.z1, outskirts = outX || outZ;
-      if ((outX && outZ) || (outskirts && near.dist - s.hw > M)) return false;
-      if (this.buildings.some(b => Math.hypot(b.x - x, b.z - z) < (b.r + half) * 0.8 + GAP)) return false;
-      if (this.plazas.some(q => Math.hypot(q.x - x, q.z - z) < q.r + half * 0.7)) return false;
-      // leave room for the garages placed later (Turbo Motors stands on the outskirts)
-      if (GARAGES.some(g => g.at && Math.hypot(g.at[0] - x, g.at[1] - z) < 80 + half)) return false;
-      const dc = Math.hypot(x - CITY.cx, z - CITY.cz);
-      const style = !outskirts ? 'office' : z > CITY.z1 || hr < 0.4 ? 'warehouse' : 'shop';
-      const h = style === 'warehouse' ? 7 + hr * 6 : style === 'shop' ? 6 + hr * 10
-        : dc < 230 ? 45 + hr * 90 : dc < 420 ? 18 + hr * 42 : 9 + hr * 18;
-      this.buildings.push({ x, z, w, d, h, hw: w / 2, hd: d / 2, r: half, rot: s.heading, mat, style });
+    const PAVEMENT = 5, M = CITY_OUTSKIRTS, rand = mulberry32(777);
+    // ground that stays open: the squares, the signs of the events, and the garages placed later
+    const open = [...this.plazas, ...GARAGES.filter((g) => g.at).map((g) => ({ x: g.at[0], z: g.at[1], r: 70 })),
+      ...EVENTS.map((e) => { const s = this.samples[this._itemIndex(e)]; return { x: s.p.x + s.n.x * e.side * (s.hw + 6), z: s.p.z + s.n.z * e.side * (s.hw + 6), r: 9 }; })];
+    const grid = new Map(), cell = (v) => Math.floor(v / 50);
+    const lot = (x, z, w, d, rot) => ({ x, z, w, d, hw: w / 2, hd: d / 2, r: Math.hypot(w, d) / 2, rot, c: Math.cos(rot), s: Math.sin(rot) });
+    /** Two footprints closer than `gap`? (Each turned its own way.) */
+    const touch = (a, b, gap) => {
+      const dx = b.x - a.x, dz = b.z - a.z;
+      if (Math.hypot(dx, dz) > a.r + b.r + gap) return false;
+      for (const [x, z] of [[a.c, -a.s], [a.s, a.c], [b.c, -b.s], [b.s, b.c]]) {
+        const half = (q) => q.hw * Math.abs(q.c * x - q.s * z) + q.hd * Math.abs(q.s * x + q.c * z);
+        if (Math.abs(dx * x + dz * z) > half(a) + half(b) + gap) return false;
+      }
       return true;
     };
-    // 1. A loose grid, centred on the city, with a few gaps left for plazas
-    const rand = mulberry32(777), STEP = 28 * SCALE;
-    const KX = Math.floor(((CITY.x1 - CITY.x0) / 2 + M) / STEP), KZ = Math.floor(((CITY.z1 - CITY.z0) / 2 + M) / STEP);
-    for (let kx = -KX; kx <= KX; kx++) for (let kz = -KZ; kz <= KZ; kz++) {
-      const x = CITY.cx + kx * STEP + (rand() - 0.5) * 7 * SCALE, z = CITY.cz + kz * STEP + (rand() - 0.5) * 7 * SCALE;
-      const w = (14 + rand() * 14) * SCALE, d = (14 + rand() * 14) * SCALE;
-      const plaza = rand() < 0.08, hr = rand(), mat = rand();
-      if (!plaza) tryPlace(x, z, w, d, hr, mat);
-    }
-    // 2. Infill wherever a building still fits (streets moved, blocks merged, the outskirts):
-    //    big buildings everywhere first, then medium, and small ones only in what is left
-    const fill = mulberry32(4242);
-    for (const [lo, hi, FILL] of [[24, 28, 12], [18, 24, 10], [14, 18, 8], [14, 14, 6]]) {
-      for (let x = CITY.x0 - M; x <= CITY.x1 + M; x += FILL) for (let z = CITY.z0 - M; z <= CITY.z1 + M; z += FILL) {
-        const hr = fill(), mat = fill(), w = (lo + fill() * (hi - lo)) * SCALE, d = (lo + fill() * (hi - lo)) * SCALE;
-        tryPlace(x, z, w, d, hr, mat);
+    /** How far a spot is from the edge of the nearest road. */
+    const toRoad = (x, z) => { const n = this.nearestGlobal(x, z, 2); return n.idx < 0 ? 80 : n.dist - this.samples[n.idx].hw; };
+    const at = (b, x, z) => [b.x + x * b.hw * b.c + z * b.hd * b.s, b.z - x * b.hw * b.s + z * b.hd * b.c];
+    const AROUND = [[-1, 1], [-0.33, 1], [0.33, 1], [1, 1], [1, 0.33], [1, -0.33], [1, -1], [0.33, -1], [-0.33, -1], [-1, -1], [-1, -0.33], [-1, 0.33]];
+    const fits = (b, gap) => {
+      const outX = b.x < CITY.x0 || b.x > CITY.x1, outZ = b.z < CITY.z0 || b.z > CITY.z1;
+      if ((outX && outZ) || b.x < CITY.x0 - M || b.x > CITY.x1 + M || b.z < CITY.z0 - M || b.z > CITY.z1 + M) return false;     // none diagonally past the corners
+      if (open.some((q) => Math.hypot(q.x - b.x, q.z - b.z) < q.r + b.r * 0.8)) return false;
+      for (let i = cell(b.x) - 1; i <= cell(b.x) + 1; i++) for (let j = cell(b.z) - 1; j <= cell(b.z) + 1; j++) if (grid.get(i * 1000 + j)?.some((o) => touch(b, o, gap))) return false;
+      return AROUND.every(([x, z]) => toRoad(...at(b, x, z)) > PAVEMENT - 0.5);
+    };
+    const put = (b, big) => {
+      const dc = Math.hypot(b.x - CITY.cx, b.z - CITY.cz), hr = rand(), mat = rand(), k = rand(), outskirts = b.x < CITY.x0 || b.x > CITY.x1 || b.z < CITY.z0 || b.z > CITY.z1;
+      const tower = big && !outskirts && dc < 420 && hr > 0.25;
+      const style = outskirts ? (b.z > CITY.z1 || hr < 0.35 ? 'shed' : k < 0.6 ? 'brick' : 'stone')
+        : tower || big ? ['glass', 'ribbon', 'piers', 'stone', 'glass'][Math.floor(k * 5)] : dc < 260 ? ['stone', 'piers', 'ribbon', 'brick', 'stone'][Math.floor(k * 5)] : ['brick', 'stone', 'brick', 'ribbon', 'brick'][Math.floor(k * 5)];
+      const h = style === 'shed' ? 7 + hr * 5 : outskirts ? 7 + hr * 8 : tower ? (dc < 230 ? 48 + hr * 80 : 30 + hr * 40) : dc < 260 ? 17 + hr * 16 : 9 + hr * 13;
+      let fronts = 0;
+      [[0, 1], [1, 0], [0, -1], [-1, 0]].forEach(([x, z], i) => { if (toRoad(...at(b, x, z)) < PAVEMENT + 4) fronts |= 1 << i; });
+      const { c, s, ...rest } = b, done = { ...rest, h, mat, style, tower, fronts };
+      const key = cell(b.x) * 1000 + cell(b.z);
+      grid.has(key) ? grid.get(key).push({ ...done, c, s }) : grid.set(key, [{ ...done, c, s }]);
+      this.buildings.push(done);
+    };
+    // 1. along the streets, house by house
+    for (const road of this.roads) if (road.kind === 'street') for (const side of [1, -1]) {
+      for (let m = 0; m < (road.n - 1) * SPACING;) {
+        const s0 = this.samples[road.i0 + Math.floor(m / SPACING)], big = Math.hypot(s0.p.x - CITY.cx, s0.p.z - CITY.cz) < 420 && rand() < 0.4;
+        const w = big ? 25 + rand() * 8 : 14 + rand() * 12, d = big ? 25 + rand() * 7 : 14 + rand() * 6, alley = rand() < 0.1 ? 5 : 0;
+        let done = null;
+        for (const [lw, ld] of [[w, d], [w * 0.7, Math.min(d, 16)], [11, 12]]) {
+          const q = Math.min(road.n - 1.001, (m + lw / 2) / SPACING), i = road.i0 + Math.floor(q), u = q - Math.floor(q), a = this.samples[i], b = this.samples[i + 1];
+          const off = side * (a.hw + PAVEMENT + ld / 2);
+          const b0 = lot(a.p.x + (b.p.x - a.p.x) * u + a.n.x * off, a.p.z + (b.p.z - a.p.z) * u + a.n.z * off, lw, ld, Math.atan2(-a.n.x * side, -a.n.z * side));
+          if (fits(b0, -0.6)) { done = b0; put(b0, big && lw === w); break; }
+        }
+        m += done ? done.w + alley : 2;
       }
+    }
+    // 2. the middle of the blocks, biggest first, each square to its nearest street
+    for (const [lo, hi, step] of [[24, 32, 14], [15, 20, 10]]) for (let x = CITY.x0; x <= CITY.x1; x += step) for (let z = CITY.z0; z <= CITY.z1; z += step) {
+      const near = this.nearestGlobal(x, z, 3), w = lo + rand() * (hi - lo), d = lo + rand() * (hi - lo);
+      if (near.idx < 0) continue;
+      const b = lot(x, z, w, d, this.samples[near.idx].heading);
+      if (fits(b, 6)) put(b, lo > 20);
     }
   }
 
