@@ -184,7 +184,7 @@ export class World {
   regionWeights(x, z) {
     const w = this.landWeights(x, z);
     if (z > 900) {      // Azure Shore's border slants across the island, from the south-west up to the city, north of the Island Ring's southern curve
-      const south = w.grass + w.coast, border = Math.max(1230, 1490 - 0.2 * x), k = smoothstep(border - 150, border + 150, z + 150 * fbm(x, z, 640, 2, 14));
+      const south = w.grass + w.coast, border = Math.max(1100, 1560 - 0.4 * x), k = smoothstep(border - 150, border + 150, z + 150 * fbm(x, z, 640, 2, 14));
       w.coast = south * k; w.grass = south * (1 - k);
     }
     if (w.grass > 0.001 && (z < -900 || x > 1700)) {

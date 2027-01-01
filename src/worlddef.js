@@ -20,7 +20,7 @@ export const COAST = {
   east: 2960, west: 2960, north: 2985, south: SEA_Z, power: 4.6,
   features: [
     // one lighthouse for each region by the sea
-    { name: 'Lighthouse Point', a: 2.58, w: 0.08, d: 190, light: 60 },    // Meadowvale: west-south-west
+    { name: 'Lighthouse Point', a: 2.62, w: 0.08, d: 190, light: 60 },    // Meadowvale: west-south-west
     { name: 'Driftwood Head', a: -2.72, w: 0.12, d: 200, light: 60 },     // Pinewood Hills: west-north-west
     { name: 'Sunset Cape', a: 0.26, w: 0.09, d: 230, light: 62 },         // Red Mesa Flats: east
     { name: 'Gull Spit', a: 1.32, w: 0.05, d: 170, light: 58 },           // Azure Shore: a narrow spit on the south coast
@@ -57,7 +57,7 @@ export const REGIONS = [
   { id: 'forest', name: 'Pinewood Hills', cx: -1900, cz: -1200, r: 950, soft: 650 },
   { id: 'desert', name: 'Red Mesa Flats', cx: 2250, cz: -600, r: 950, soft: 650, lx: 2330, lz: -960 },
   { id: 'city', name: 'Turbo City', cx: 1912, cz: 1712, r: 520, soft: 280, lx: 1912, lz: 1170 },
-  { id: 'coast', name: 'Azure Shore', lx: -1000, lz: 2010 },   // z-based, see World.regionWeights
+  { id: 'coast', name: 'Azure Shore', lx: 560, lz: 1960 },   // z-based, see World.regionWeights
   { id: 'grass', name: 'Meadowvale', lx: -880, lz: 560 },
 ];
 

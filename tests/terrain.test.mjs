@@ -21,7 +21,7 @@ function drive(car, track, seconds, input, fps = 120) {
 }
 const onHill = (height, heading, speed, seconds, input, id, fps) => { const car = newCar(id); car.place(0, 0, heading, height(0, 0)); car.rough = 1; car.vf = speed; return drive(car, hill(height), seconds, input, fps); };
 
-test('every region is one piece of land', () => {
+test('every region is one piece of land, and no small one', () => {
   const step = 25, half = W.half, n = Math.floor(half * 2 / step), of = new Array(n * n).fill(null);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = -half + i * step, z = -half + j * step; if (coastDist(x, z) > 20) of[j * n + i] = W.regionAt(x, z).id; }
   const pieces = {}, seen = new Uint8Array(n * n);
@@ -32,6 +32,8 @@ test('every region is one piece of land', () => {
     (pieces[of[k]] ||= []).push(size);
   }
   for (const r of REGIONS) assert.equal(pieces[r.id]?.length, 1, `${r.name} is in pieces of ${pieces[r.id]} squares`);
+  const land = of.filter(Boolean).length;
+  for (const r of REGIONS) if (r.id !== 'city') assert.ok(pieces[r.id][0] / land > 0.12, `${r.name}: ${(pieces[r.id][0] / land * 100).toFixed(1)}% of the land`);
 });
 
 test('the Island Ring has a good stretch in every region but the city', () => {
