@@ -183,6 +183,10 @@ export class World {
    */
   regionWeights(x, z) {
     const w = this.landWeights(x, z);
+    if (z > 900) {      // Azure Shore's border slants across the island, from the south-west up to the city, north of the Island Ring's southern curve
+      const south = w.grass + w.coast, border = Math.max(1230, 1490 - 0.2 * x), k = smoothstep(border - 150, border + 150, z + 150 * fbm(x, z, 640, 2, 14));
+      w.coast = south * k; w.grass = south * (1 - k);
+    }
     if (w.grass > 0.001 && (z < -900 || x > 1700)) {
       const wob = 130 * fbm(x, z, 520, 2, 15);
       const north = smoothstep(-1150, -1550, z + wob), east = smoothstep(1950, 2350, x + wob) * (1 - north), shore = smoothstep(850, 1250, z + wob);
@@ -192,8 +196,6 @@ export class World {
       w.desert += w.grass * east * (1 - shore); w.coast += w.grass * east * shore;
       w.grass *= 1 - north - east;
     }
-    // Azure Shore reaches inland past the southern curve of the Island Ring, so that the ring runs through every region but the city
-    if (w.grass > 0.001 && z > 1000) { const inland = w.grass * smoothstep(1330, 1630, z + 150 * fbm(x, z, 640, 2, 14)); w.coast += inland; w.grass -= inland; }
     let sum = 0;
     for (const k in w) sum += w[k] = w[k] * w[k] * w[k];
     for (const k in w) w[k] /= sum;

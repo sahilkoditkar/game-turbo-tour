@@ -19,12 +19,14 @@ export const SEA_LEVEL = -7;
 export const COAST = {
   east: 2960, west: 2960, north: 2985, south: SEA_Z, power: 4.6,
   features: [
-    { name: 'Lighthouse Point', a: 2.29, w: 0.11, d: 300, light: 70 },    // south-west headland
-    { name: 'Driftwood Head', a: -2.72, w: 0.12, d: 200, light: 60 },     // west-north-west
-    { name: 'Sunset Cape', a: 0.26, w: 0.09, d: 230, light: 62 },         // east
+    // one lighthouse for each region by the sea
+    { name: 'Lighthouse Point', a: 2.58, w: 0.08, d: 190, light: 60 },    // Meadowvale: west-south-west
+    { name: 'Driftwood Head', a: -2.72, w: 0.12, d: 200, light: 60 },     // Pinewood Hills: west-north-west
+    { name: 'Sunset Cape', a: 0.26, w: 0.09, d: 230, light: 62 },         // Red Mesa Flats: east
+    { name: 'Gull Spit', a: 1.32, w: 0.05, d: 170, light: 58 },           // Azure Shore: a narrow spit on the south coast
+    { name: 'Frost Point', a: -1.78, w: 0.1, d: 240, light: 60 },         // Frostpeak Pass: under the mountains in the north
+    { name: 'Pelican Point', a: 2.27, w: 0.1, d: 260 },        // south-west headland
     { name: 'Crescent Bay', a: -0.79, w: 0.13, d: -330 },      // north-east corner, cut into the land
-    { name: 'Gull Spit', a: 1.32, w: 0.05, d: 170, light: 58 },           // a narrow spit on the south coast
-    { name: 'Frost Point', a: -1.78, w: 0.1, d: 240, light: 60 },         // under the mountains in the north
     { name: 'Seal Cove', a: 2.97, w: 0.07, d: -170 },          // a small cove on the west coast
   ],
 };

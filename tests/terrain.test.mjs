@@ -40,6 +40,12 @@ test('the Island Ring has a good stretch in every region but the city', () => {
   for (const r of REGIONS) if (r.id !== 'city') assert.ok(n[r.id] / ring.n > 0.12, `${r.name}: ${((n[r.id] || 0) / ring.n * 100).toFixed(0)}% of the ring`);
 });
 
+test('one lighthouse for every region by the sea, well apart', () => {
+  const L = W.lighthouses.map((l) => ({ ...l, region: W.regionAt(l.x, l.z).id }));
+  assert.deepEqual(L.map((l) => l.region).sort(), REGIONS.map((r) => r.id).filter((r) => r !== 'city').sort());
+  for (const a of L) for (const b of L) if (a !== b) assert.ok(Math.hypot(a.x - b.x, a.z - b.z) > 3000, `${a.name} and ${b.name}: ${Math.hypot(a.x - b.x, a.z - b.z).toFixed(0)} m`);
+});
+
 test('off the road the car stands on the drawn ground and tilts with it', () => {
   const up = onHill((x, z) => z * 0.3, 0, 8, 1, () => ({ throttle: 0.5 }));
   assert.ok(Math.abs(up.pos.y - 0.3 * up.pos.z) < 0.15, `${(up.pos.y - 0.3 * up.pos.z).toFixed(2)} m off the ground`);
