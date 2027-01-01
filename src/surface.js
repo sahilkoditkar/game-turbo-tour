@@ -35,12 +35,6 @@ const EMIS_MAX = 4;
 /** GLSL: sRGB (0-1) to linear, for colours stored as sRGB bytes. */
 export const SRGB_TO_LINEAR_GLSL = 'vec3 srgbToLinear(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }\n';
 
-/** A linear colour channel (0-1) as an sRGB byte. */
-export function srgbByte(x) {
-  x = Math.min(1, Math.max(0, x));
-  return Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055));
-}
-
 /**
  * Stronger mirror reflections for lacquer, glass and metal than the scene's general sky light
  * gives (that is set for soft shade, not for shine). `sh` is the shader of a physical or

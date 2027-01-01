@@ -83,7 +83,7 @@ export const TRACKS = [
   {
     id: 'neon', name: 'Neon City Nights', theme: 'city', difficulty: 4, kind: 'original',
     desc: 'A night street circuit between towers. Tight, technical, unforgiving.',
-    width: 12, elevationAmp: 3,
+    width: 12, blocks: true, elevationAmp: 3,
     points: [
       [0, 0], [180, 0], [300, 40], [325, 140], [245, 195], [125, 170],
       [60, 250], [130, 335], [265, 345], [335, 425], [245, 485],
@@ -109,7 +109,7 @@ export const TRACKS = [
   {
     id: 'skyline', name: 'Skyline Loop', theme: 'city', difficulty: 3, kind: 'original',
     desc: 'The expressway round the towers at midnight: wide, rolling and very fast.',
-    width: 18, elevationAmp: 12,
+    width: 18, blocks: true, elevationAmp: 12,
     points: [
       [0, 0], [210, 0], [420, -28], [590, -105], [745, -90], [815, 50], [760, 195], [620, 262], [480, 232], [352, 268],
       [300, 395], [180, 480], [10, 470], [-90, 372], [-205, 330], [-350, 372], [-485, 300], [-520, 150], [-425, 36], [-215, 2],
@@ -296,7 +296,7 @@ export const THEMES = {
   desert:  { sky: 0xd9c4a4, fog: 0xe6cfa8, skyTop: 0x2b6fb0, skyGlow: 0xffdca0, skyGlowAmt: 0.6, sunElev: 23, sunSize: 1.4, sunColor: 0xffe2a8, clouds: 0.3, cloudShade: 0xb89f8a, sunLight: 0xffd39c, backdrop: 'desert', biome: 'desert', ground: 0xc79a62, groundAlt: 0xb98a54, sun: 1.25, ambient: 0.3, env: 0.56, night: false, water: null, buildings: false, road: 0x655c54, hills: 14 },
   forest:  { sky: 0x9fbfd8, fog: 0xb3c8d4, skyTop: 0x2a66ab, skyGlow: 0xffe9c4, skyGlowAmt: 0.4, sunElev: 33, clouds: 0.72, cloudShade: 0x8794a6, sunLight: 0xffe0b4, backdrop: 'forest', biome: 'forest', ground: 0x577c39, groundAlt: 0x4a6e31, sun: 1.12, ambient: 0.32, env: 0.6, night: false, water: null, buildings: false, road: 0x565658, hills: 16 },
   alpine:  { sky: 0xbcd6ee, fog: 0xc6dbec, skyTop: 0x1a55a6, skyGlow: 0xfff0d6, skyGlowAmt: 0.35, sunElev: 27, clouds: 0.45, cloudShade: 0x93a7c0, sunLight: 0xffe6c6, backdrop: 'alpine', biome: 'alpine', ground: 0xdfe6ee, groundAlt: 0xd2dde8, sun: 0.98, ambient: 0.24, env: 0.5, night: false, water: null, buildings: false, road: 0x54575c, hills: 24 },
-  city:    { sky: 0x2a1f6e, fog: 0x2a1a4e, skyTop: 0x070820, skyGlow: 0xe04a9c, skyGlowAmt: 0.7, moon: true, sunElev: 26, sunSize: 0.9, sunColor: 0xd6deff, clouds: 0.3, cloudColor: 0x7a3f86, cloudShade: 0x1b1238, backdrop: 'city', biome: null, ground: 0x3a3a44, groundAlt: 0x31313a, sun: 0.3, ambient: 0.5, env: 1.1, night: true, water: null, buildings: true, road: 0x45454c, hills: 2 },
+  city:    { sky: 0x2a1f6e, fog: 0x2a1a4e, skyTop: 0x070820, skyGlow: 0xe04a9c, skyGlowAmt: 0.7, moon: true, sunElev: 26, sunSize: 0.9, sunColor: 0xd6deff, clouds: 0.34, cloudColor: 0x553067, cloudShade: 0x1d133c, backdrop: 'city', biome: null, ground: 0x3a3a44, groundAlt: 0x31313a, sun: 0.3, ambient: 0.5, env: 1.1, night: true, water: null, buildings: true, road: 0x45454c, hills: 2 },
   // the city in the evening sun: the same towers with daylight on them
   downtown:{ sky: 0xe2b893, fog: 0xe6c3a0, skyTop: 0x2c5a9e, skyGlow: 0xffc27a, skyGlowAmt: 0.75, sunElev: 17, sunSize: 1.5, sunColor: 0xffd694, clouds: 0.5, cloudColor: 0xffe6cc, cloudShade: 0xa98a94, sunLight: 0xffc48a, backdrop: 'city', biome: null, ground: 0x8b8a86, groundAlt: 0x7c7b79, sun: 1.2, ambient: 0.34, env: 0.62, night: false, water: null, buildings: true, road: 0x57575a, hills: 2 },
 };

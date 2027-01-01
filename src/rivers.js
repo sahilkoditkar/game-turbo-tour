@@ -79,12 +79,12 @@ export class Rivers {
   /** Metres to the nearest water's edge (Infinity when no river is near). */
   dist(x, z) { const h = this.at(x, z); return h ? h.d : Infinity; }
 
-  /** The ground with the river's valley cut into it: a bed under the water, banks that ease back to `base`. */
+  /** The ground with the river's valley cut into it: a bed under the water, banks that ease back to `base` (never too steep for a car to climb out). */
   carve(h, base) {
     if (h.d <= 0) return h.y - 0.3 - DEPTH * smooth(0, 9, -h.d);
     // land lower than the river gets a low bank, so the water has something to run between
     const rim = Math.max(base, h.y + 1.1), land = rim + (base - rim) * smooth(14, 60, h.d);
-    const wide = h.river.look === 'desert' ? clamp(7 + (land - h.y) * 0.8, 12, 80) : clamp(9 + (land - h.y) * 1.5, 14, 105), t = clamp(h.d / wide, 0, 1);
+    const wide = h.river.look === 'desert' ? clamp(10 + (land - h.y) * 1.7, 14, 125) : clamp(9 + (land - h.y) * 1.5, 14, 105), t = clamp(h.d / wide, 0, 1);
     return h.y - 0.3 + (land - h.y + 0.3) * (0.35 * t + 0.65 * t * t * (3 - 2 * t));
   }
 

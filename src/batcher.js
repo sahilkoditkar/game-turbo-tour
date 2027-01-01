@@ -130,16 +130,4 @@ export class Batcher {
     for (const { bm } of this.batches.values()) { bm.removeFromParent(); bm.dispose(); }
     this.batches.clear();
   }
-
-  /** Pieces drawn / slots / vertex capacity per batch, for profiling. */
-  stats() {
-    return [...this.batches.values()].map(({ bm, nextV, created, freeInst, pool }) => ({ material: bm.material.type, live: created - freeInst, slots: pool.length + created - freeInst, usedV: nextV, capV: nextV + bm.unusedVertexCount }));
-  }
-
-  /** Vertex capacity of all batches together (for profiling). */
-  totalCapacity() {
-    let v = 0;
-    for (const { bm, nextV } of this.batches.values()) v += nextV + bm.unusedVertexCount;
-    return v;
-  }
 }

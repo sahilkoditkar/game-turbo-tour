@@ -8,7 +8,7 @@ const VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(positi
 const pass = (uniforms, frag, extra) => new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: 'varying vec2 vUv;\n' + frag, depthTest: false, depthWrite: false, ...extra });
 const LEVELS = 5;
 
-export class Post {
+class Post {
   /** @returns {boolean} whether this device can do it */
   static supported(renderer) { return !!renderer.extensions.has('EXT_color_buffer_float') || !!renderer.extensions.has('EXT_color_buffer_half_float'); }
 

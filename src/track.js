@@ -117,7 +117,6 @@ export class Track {
     this.maxHalfWidth = Math.max(...this.samples.map(q => q.hw));
     this.wallOffset = this.maxHalfWidth + 3.2;
     this.minHeight = Math.min(...heights);
-    this.maxHeight = Math.max(...heights);
     this._buildGrid();
     // signed curvature via heading change
     for (let i = 0; i < N; i++) {
@@ -228,7 +227,6 @@ export class Track {
 
   /** Road height under a world position (uses the nearest-sample hint for speed). */
   heightAtPos(pos, idx) {
-    const N = this.samples.length;
     let f = Math.max(-1, Math.min(1, this._param(pos, idx)));
     // Catmull-Rom through the four surrounding samples so the height is C1-continuous
     let i1 = idx, u = f;
@@ -241,7 +239,6 @@ export class Track {
 
   /** Road slope (dy/ds) under a world position, interpolated between samples. */
   slopeAtPos(pos, idx) {
-    const N = this.samples.length;
     const s = this.samples[idx];
     const f = Math.max(-1, Math.min(1, this._param(pos, idx)));
     const j = f >= 0 ? this.wrap(idx + 1) : this.wrap(idx - 1);
@@ -353,7 +350,7 @@ export class Track {
     const th = this.theme;
     const N = this.samples.length;
     const highQ = this.quality !== 'low';
-    const HW = (q) => q.hw, NHW = (q) => -q.hw, WALL = (q) => q.wall, NWALL = (q) => -q.wall;
+    const HW = (q) => q.hw, NHW = (q) => -q.hw;
 
     // Road surface
     // about one lane per 6 m of road: 3 lanes on most tracks, 4 on the widest
@@ -521,7 +518,7 @@ function lerpColor(a, b, t) {
   return ca.lerp(cb, t).getHex();
 }
 
-export function makeCheckerTexture() {
+function makeCheckerTexture() {
   const c = document.createElement('canvas');
   c.width = 64; c.height = 64;
   const ctx = c.getContext('2d');
@@ -532,7 +529,7 @@ export function makeCheckerTexture() {
   return tex;
 }
 
-export function makeBannerTexture(name, theme) {
+function makeBannerTexture(name, theme) {
   const c = document.createElement('canvas');
   c.width = 1024; c.height = 96;
   const ctx = c.getContext('2d');

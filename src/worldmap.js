@@ -2,7 +2,7 @@
 // and the full-screen pan/zoom map screen with GPS waypoints and fast travel.
 import { esc } from './dom.js';
 import { fbm, smoothstep, mulberry32, coastDist, coastline, coastPointAt } from './world.js';
-import { WORLD_HALF, REGIONS, CITY, COAST } from './worlddef.js';
+import { WORLD_HALF, REGIONS, COAST } from './worlddef.js';
 import { PROP_MAP_COLORS } from './props.js';
 import { CREWS, YOU, BOSS_PRIZE, crewOf, cssColor, drawEmblem } from './takeover.js';
 import { getCar } from './data.js';
@@ -21,13 +21,13 @@ const ROAD_ORDER = ['dirt', 'lane', 'street', 'road', 'highway'];
 export const ROUTE_COLOR = '#c45bff';
 
 export const MARKER_COLORS = { event: '#ff5a1f', stage: '#2fcf78', trap: '#2f7bff', drift: '#b04cff', zone: '#00c2e8', board: '#3ddc84', custom: '#ffd23f', series: '#e8b923', garage: '#14b8a6', dealer: '#0ea5e9', tuning: '#f97316' };
-export const markerCategory = (m) => m.kind === 'event' ? (m.track.kind === 'stage' ? 'stage' : 'event') : m.kind === 'garage' ? (m.type === 'hq' || !m.type ? 'garage' : m.type) : m.kind;
+const markerCategory = (m) => m.kind === 'event' ? (m.track.kind === 'stage' ? 'stage' : 'event') : m.kind === 'garage' ? (m.type === 'hq' || !m.type ? 'garage' : m.type) : m.kind;
 
 // ------------------------------------------------------------------ Terrain layer
 const T = {
   grass: [111, 154, 82], grassAlt: [94, 138, 70], forest: [58, 104, 54], desert: [214, 180, 124], desertAlt: [196, 150, 98],
   rock: [128, 134, 142], snow: [236, 241, 246], city: [96, 100, 108], coast: [118, 162, 90], sand: [232, 217, 168],
-  sea: [38, 104, 168], shallow: [70, 150, 204], outside: [28, 34, 44],
+  sea: [38, 104, 168], shallow: [70, 150, 204],
 };
 
 /**
@@ -54,7 +54,7 @@ export function terrainLayer(world, size = 1536) {
   const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   for (let j = 0; j < G; j++) for (let i = 0; i < G; i++) {
     const x = -MAP_EXTENT + i * step, z = -MAP_EXTENT + j * step;
-    const k = j * G + i, h = hgt[k], cd = cdist[k];
+    const k = j * G + i, cd = cdist[k];
     const o = k * 4;
     // water: turquoise over the shelf, deep blue offshore
     const deep = smoothstep(0, 340, -cd);
@@ -72,7 +72,7 @@ export function terrainLayer(world, size = 1536) {
     mix(c, lerp(T.grass, T.grassAlt, n), w.grass);
     mix(c, T.forest, w.forest);
     mix(c, lerp(T.desert, T.desertAlt, n), w.desert);
-    mix(c, lerp(T.rock, T.snow, smoothstep(168, 182, h + 14 * fbm(x, z, 70, 2, 22))), w.alpine);
+    mix(c, lerp(T.snow, T.rock, smoothstep(0.55, 0.9, Math.hypot(hx, hz) / (2 * step)) * 0.7), w.alpine);      // snow, with the cliffs bare
     mix(c, T.city, w.city);
     mix(c, T.coast, w.coast);
     let col = c.map(v => v * shade);
@@ -139,7 +139,7 @@ export function terrainLayer(world, size = 1536) {
 
 // ------------------------------------------------------------------ Drawing helpers
 /** Stroke every road (casing then fill, minor roads first) through a world→screen transform already set on ctx. */
-export function strokeRoads(ctx, world, scale, opts = {}) {
+function strokeRoads(ctx, world, scale, opts = {}) {
   const { stride = 1, view = null, widthBoost = 1 } = opts;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   for (const pass of ['casing', 'fill']) {
@@ -194,16 +194,15 @@ export function drawPropFootprints(ctx, props, view, scale) {
 /** A little lighthouse, `r` units tall either side of the point. */
 function drawLighthouse(ctx, x, y, r) {
   ctx.save(); ctx.translate(x, y); ctx.scale(r / 10, r / 10); ctx.lineJoin = 'round';
-  ctx.fillStyle = 'rgba(255,236,160,0.55)'; ctx.beginPath(); ctx.moveTo(0, -6.4); ctx.lineTo(15, -11); ctx.lineTo(15, -2); ctx.closePath(); ctx.moveTo(0, -6.4); ctx.lineTo(-15, -11); ctx.lineTo(-15, -2); ctx.closePath(); ctx.fill();
   const tower = (a, b, color) => { const w = (t) => 2.2 + 1.9 * t; ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(-w(a), -4 + 13 * a); ctx.lineTo(w(a), -4 + 13 * a); ctx.lineTo(w(b), -4 + 13 * b); ctx.lineTo(-w(b), -4 + 13 * b); ctx.fill(); };
   ctx.strokeStyle = 'rgba(12,16,24,0.9)'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(-2.2, -4); ctx.lineTo(-4.1, 9); ctx.lineTo(4.1, 9); ctx.lineTo(2.2, -4); ctx.lineTo(2.2, -8); ctx.lineTo(0, -11); ctx.lineTo(-2.2, -8); ctx.closePath(); ctx.stroke();
   for (let i = 0; i < 5; i++) tower(i / 5, (i + 1) / 5, i % 2 ? '#d8352a' : '#fff');
-  ctx.fillStyle = '#ffe9a0'; ctx.fillRect(-2.2, -8, 4.4, 4); ctx.fillStyle = '#d8352a'; ctx.beginPath(); ctx.moveTo(-3, -8); ctx.lineTo(0, -11.5); ctx.lineTo(3, -8); ctx.fill();
+  ctx.fillStyle = '#9fc6dd'; ctx.fillRect(-2.2, -8, 4.4, 4); ctx.fillStyle = '#d8352a'; ctx.beginPath(); ctx.moveTo(-3, -8); ctx.lineTo(0, -11.5); ctx.lineTo(3, -8); ctx.fill();
   ctx.restore();
 }
 
 /** Draw a route polyline (world coordinates; transform already set). */
-export function strokeRoute(ctx, world, idxs, scale, widthPx = 6) {
+function strokeRoute(ctx, world, idxs, scale, widthPx = 6) {
   if (!idxs || idxs.length < 2) return;
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   ctx.beginPath();
@@ -216,7 +215,7 @@ export function strokeRoute(ctx, world, idxs, scale, widthPx = 6) {
  * Marker badge in screen space: a coloured disc with a white glyph. `state` is
  * { done, locked, selected, hover }. `r` is the radius in px.
  */
-export function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
+function drawMarkerIcon(ctx, x, y, m, state = {}, r = 11) {
   const cat = m.kind === 'board' ? 'board' : m.kind === 'custom' ? 'custom' : markerCategory(m);
   const color = m.crew ? cssColor(m.crew.color) : MARKER_COLORS[cat];
   ctx.save();
@@ -362,7 +361,7 @@ export function drawPlayerArrow(ctx, x, y, angle, size = 10, pulse = 0) {
 }
 
 /** Six colours over the land: each region in the colour of whoever holds it, with a line where two meet. */
-export function turfLayer(world, turf) {
+function turfLayer(world, turf) {
   const G = 420, key = CREWS.map((c) => +turf.owns(c.region)).join('');
   if (world._turfKey === key) return world._turfLayer;
   if (!world._turfIds) {
@@ -948,7 +947,7 @@ export class WorldMap {
   }
 
   _draw() {
-    const ctx = this.ctx, hz = this.hz, W = this.world, s = this.view.scale, dpr = this.dpr;
+    const ctx = this.ctx, hz = this.hz, s = this.view.scale, dpr = this.dpr;
     if (this.dirtyBase) this._drawBase();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this.base, 0, 0);

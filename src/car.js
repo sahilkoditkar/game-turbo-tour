@@ -21,6 +21,23 @@ const DRIFT = {
   hold: 5,        // while a drift is held: pull toward the target drift angle (rad/s^2 per rad)
 };
 
+/**
+ * Off the road in the open world (see Car._ride). The body floats on springs over the ground
+ * under the four wheels, so dips and crests are soaked up, and a fast crest throws the car clear.
+ */
+const RIDE = {
+  gravity: 16,          // m/s^2, for the springs and in the air: a little heavier than life, so jumps stay short
+  spring: 150, damp: 11,
+  dip: 0.11,            // how far the body can sink before the springs bottom out (m)
+  light: 0.3,           // this far above its rest height the car has left the ground (m)
+  rise: 7,              // fastest take-off (m/s, upwards)
+  turn: 170, turnDamp: 17,   // how the body follows the tilt of the ground (1/s^2, 1/s)
+  track: 0.8,           // half the distance between left and right wheels (m)
+  hold: 0.65,           // a standing car stays put on slopes up to this (rise over run)
+};
+const mix = (a, b, k) => a + (b - a) * k;
+const spot = new THREE.Vector3();
+
 export class Car {
   /**
    * @param {object} o
@@ -47,7 +64,19 @@ export class Car {
     this.vf = 0; // forward speed
     this.vr = 0; // lateral speed (positive = sliding right)
     this.yawRate = 0;
-    this.pitch = 0;         // road pitch under the car (radians, nose-up positive)
+    this.pitch = 0;         // the car's tilt with the ground (radians, nose-down positive)
+    this.roll = 0;          // and sideways (radians, left side up positive)
+    this.climb = 0;         // slope of the ground ahead (rise over run, uphill positive)
+    this.rough = 0;         // 0 on a road .. 1 off it (eased; open world only)
+    this.air = false;       // all four wheels off the ground
+    this.airTime = 0;       // seconds of the current jump, or the last one
+    this.landed = 0;        // how hard the wheels hit the ground this frame (m/s; for the camera and sound)
+    this.lift = 0;          // body above its rest height over the ground (m)
+    this.vy = 0;
+    this.wade = 0;          // standing in a river: 0 dry .. 1 up to the door sills (set by horizon.js)
+    this.under = false;     // down in a river, below a bridge's deck
+    this.pitchRate = this.rollRate = 0;
+    this.wheelY = new Float32Array(4);   // ground under the wheels: front left, front right, rear left, rear right
     this.latAccel = 0;      // smoothed lateral acceleration (for body roll)
     this.longAccel = 0;     // smoothed longitudinal acceleration (for pitch)
     this.steer = 0;          // smoothed steering [-1,1]
@@ -88,7 +117,8 @@ export class Car {
   place(x, z, heading, y = 0) {
     this.pos.set(x, y + 0.12, z);
     this.heading = heading;
-    this.pitch = 0;
+    this.pitch = this.roll = this.climb = this.pitchRate = this.rollRate = 0;
+    this.lift = this.vy = this.rough = 0; this.air = this.under = false;
     this.vf = this.vr = 0;
     this.yawRate = 0; this.latAccel = 0; this.longAccel = 0;
     this.slide = 0; this.drifting = false; this.spinTime = 0;
@@ -97,7 +127,6 @@ export class Car {
   }
 
   get speed() { return Math.abs(this.vf); }
-  get forward() { return new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)); }
 
   /** Advance physics by dt seconds. `env` = { track, live } */
   update(dt, env) {
@@ -114,28 +143,34 @@ export class Car {
     // Track relation
     this.trackIdx = track.nearestIndex(this.pos, this.trackIdx);
     const lat = track.lateral(this.pos, this.trackIdx);
-    this.offroad = Math.abs(lat) > track.samples[this.trackIdx].hw + 0.6;
+    const wild = !!track.groundAt;        // the open world; a circuit has only a strip of verge inside its barriers
+    this.offroad = wild ? track.offRoad(this.pos, this.trackIdx) : Math.abs(lat) > track.samples[this.trackIdx].hw + 0.6;
+    this.rough = wild ? this.rough + ((this.offroad ? 1 : 0) - this.rough) * Math.min(1, dt * 8) : 0;
+    const rough = this.rough, hold = this.air ? 0 : 1;      // in the air nothing but the air touches the car
+    const throttle = inp.throttle * hold, brake = inp.brake * hold;
 
     const prevVf = this.vf;
 
     // ---- Longitudinal ----------------------------------------------------
     const offroadK = s.offroad ?? 0.6;
-    const maxS = s.maxSpeed * (this.offroad ? offroadK : 1);
-    if (inp.throttle > 0) {
+    const maxS = s.maxSpeed * (wild ? mix(1, 0.08 + 0.9 * offroadK, rough) : this.offroad ? offroadK : 1);
+    // soft ground puts down less power, and on a steep climb the wheels run out of grip (about 40 degrees; rally cars a little more)
+    const bite = mix(1, (0.62 + 0.3 * offroadK) * clamp(offroadK + 0.65 - 1.1 * Math.abs(this.climb), 0, 1), rough);
+    if (throttle > 0) {
       const room = Math.max(0, 1 - this.vf / maxS);
       // strong low-end, tapering toward top speed
       // sliding or locked rear wheels put less power down
-      this.vf += s.accel * inp.throttle * (0.3 + 0.9 * Math.pow(room, 0.8)) * (1 - 0.35 * this.slide) * dt;
+      this.vf += s.accel * throttle * (this.climb > 0 ? bite : Math.max(bite, mix(1, 0.8, rough))) * (0.3 + 0.9 * Math.pow(room, 0.8)) * (1 - 0.35 * this.slide) * dt;
     }
-    if (inp.brake > 0) {
-      if (this.vf > 0.3) this.vf = Math.max(0, this.vf - s.brake * inp.brake * dt);
-      else this.vf = Math.max(-14, this.vf - s.accel * 0.5 * inp.brake * dt);
+    if (brake > 0) {
+      if (this.vf > 0.3) this.vf = Math.max(0, this.vf - s.brake * mix(1, 0.62, rough) * brake * dt);
+      else this.vf = Math.max(-14, this.vf - s.accel * 0.5 * (this.climb < 0 ? bite : 1) * brake * dt);
     }
     // passive drag & rolling resistance
-    const drag = this.offroad ? 0.9 * (0.6 / offroadK) : 0.035;
-    this.vf -= this.vf * drag * dt + Math.sign(this.vf) * Math.min(Math.abs(this.vf), 1.2 * dt);
-    if (this.vf > maxS) this.vf -= (this.vf - maxS) * 2.5 * dt;
-    if (inp.handbrake) this.vf -= Math.sign(this.vf) * Math.min(Math.abs(this.vf), 7 * dt);
+    const drag = wild ? mix(0.035, 0.15 * (0.6 / offroadK), rough * hold) : this.offroad ? 0.9 * (0.6 / offroadK) : 0.035;
+    this.vf -= this.vf * (drag + 0.45 * this.wade) * dt + Math.sign(this.vf) * Math.min(Math.abs(this.vf), 1.2 * hold * dt);
+    if (this.vf > maxS) this.vf -= (this.vf - maxS) * mix(2.5, 0.3, rough) * hold * dt;
+    if (inp.handbrake) this.vf -= Math.sign(this.vf) * Math.min(Math.abs(this.vf), 7 * hold * dt);
 
     // ---- Tyres: grip regime vs. slide regime ----------------------------
     // Grip: a kinematic bicycle model (yaw follows the steering angle directly) with the
@@ -146,8 +181,8 @@ export class Car {
     // throttle, counter-steering catches it, and it hooks up again as the slip decays.
     // `slide` in [0,1] blends the two and is the drift state exposed to fx/audio.
     const v = Math.abs(this.vf);
-    const grip = s.grip * (this.offroad ? 0.45 * (offroadK / 0.6) : 1);
-    const maxLat = s.grip * 2.6 * (this.offroad ? 0.5 : 1);    // m/s^2 the tyres can hold on grip
+    const grip = s.grip * (wild ? mix(1, 0.5 * (offroadK / 0.6), rough) : this.offroad ? 0.45 * (offroadK / 0.6) : 1);
+    const maxLat = s.grip * 2.6 * (wild ? mix(1, 0.62 * Math.sqrt(offroadK / 0.6), rough) : this.offroad ? 0.5 : 1);    // m/s^2 the tyres can hold on grip
     const handbrake = inp.handbrake && v > 2;
     const slipV = Math.abs(this.vr);
     const hookSlip = (maxLat / grip) * 1.3 + 0.8;               // lateral speed the tyres can carry without letting go
@@ -224,11 +259,11 @@ export class Car {
     else { yawSlide = (yawK - yaw0) * Math.min(1, dt * 8); vrSlide = -this.vr * (1 - Math.exp(-3.2 * dt)); }
 
     // Blend regimes. Grip: yaw snaps to the kinematic value and lateral velocity decays.
-    this.yawRate += (yawK - this.yawRate) * (1 - sl) * Math.min(1, dt * 30) + sl * yawSlide;
-    this.vr *= Math.exp(-grip * (1 - sl) * dt);
-    this.vr += sl * vrSlide;
+    this.yawRate += ((yawK - this.yawRate) * (1 - sl) * Math.min(1, dt * 30) + sl * yawSlide) * hold;
+    this.vr *= Math.exp(-grip * (1 - sl) * hold * dt);
+    this.vr += sl * vrSlide * hold;
     // Sliding tyres scrub speed: the rear drags, and the fronts when they are heavily slipped.
-    this.vf -= Math.sign(this.vf) * Math.min(v, sl * (Math.abs(FR) * 0.18 + Math.abs(FF) * Math.abs(Math.sin(alphaF)) * 0.5) * dt);
+    this.vf -= Math.sign(this.vf) * Math.min(v, sl * (Math.abs(FR) * 0.18 + Math.abs(FF) * Math.abs(Math.sin(alphaF)) * 0.5) * hold * dt);
     const yaw = this.yawRate;
     this.heading -= yaw * dt;
 
@@ -244,8 +279,9 @@ export class Car {
     const fx = Math.sin(this.heading), fz = Math.cos(this.heading);
     const rx = -fz, rz = fx;
     this.vel.set(fx * this.vf + rx * this.vr, 0, fz * this.vf + rz * this.vr);
-    this.pos.x += this.vel.x * dt;
-    this.pos.z += this.vel.z * dt;
+    const level = rough > 0.01 ? 1 / Math.hypot(1, this.climb * rough * hold) : 1;      // speed is along the slope: less of it goes forward on the map
+    this.pos.x += this.vel.x * level * dt;
+    this.pos.z += this.vel.z * level * dt;
 
     // ---- Barrier collision ---------------------------------------------
     this.wallHit = 0;
@@ -292,10 +328,13 @@ export class Car {
 
     // Elevation: sit on the road surface, pitch with it, and feel gravity on climbs
     const dot = fx * samp.t.x + fz * samp.t.z;
-    const grade = track.slopeAtPos(this.pos, this.trackIdx) * dot; // positive = climbing in the direction we face
-    this.pos.y = track.heightAtPos(this.pos, this.trackIdx) + 0.12;
-    this.pitch += (-Math.atan(grade) - this.pitch) * Math.min(1, dt * 12);
-    this.vf -= 9.81 * grade * 0.6 * dt;
+    if (wild) this._ride(dt, track, samp, lat2, dot, fx, fz);
+    else {
+      const grade = track.slopeAtPos(this.pos, this.trackIdx) * dot; // positive = climbing in the direction we face
+      this.pos.y = track.heightAtPos(this.pos, this.trackIdx) + 0.12;
+      this.pitch += (-Math.atan(grade) - this.pitch) * Math.min(1, dt * 12);
+      this.vf -= 9.81 * grade * 0.6 * dt;
+    }
 
     // Wrong way detection
     this.wrongWay = this.vf > 3 && dot < -0.3;
@@ -312,12 +351,100 @@ export class Car {
     this.longAccel += (clamp(lo, -30, 30) - this.longAccel) * Math.min(1, dt * 5);
 
     this.wheelSpin += (this.vf / WHEEL_R) * dt;
-    this.updateMesh(dt);
+    this.updateMesh();
   }
 
-  updateMesh(dt = 0.016) {
+  /**
+   * The open world under the wheels: height, tilt, springs, jumps and gravity. On a road the car
+   * is held to its surface, as on a circuit; off it, the four wheels each find the ground.
+   */
+  _ride(dt, track, samp, lat, dot, fx, fz) {
+    const P = this.pos, i = this.trackIdx, rough = this.rough, H = this.wheelY;
+    const paved = !this.offroad && Math.abs(lat) < samp.hw - 1.2 && samp.yl === undefined && samp.jroad === undefined;
+    let ground = track.heightAtPos(P, i, P.y), climb, side = 0;
+    if (paved) climb = track.slopeAtPos(P, i) * dot;
+    else {
+      const a = WHEELBASE / 2, b = RIDE.track;
+      for (let k = 0; k < 4; k++) {
+        const f = k < 2 ? a : -a, l = k & 1 ? -b : b;              // the car's left is (fz, -fx)
+        H[k] = track.heightAtPos(spot.set(P.x + fx * f + fz * l, 0, P.z + fz * f - fx * l), i, P.y);
+      }
+      climb = (H[0] + H[1] - H[2] - H[3]) / (4 * a);
+      side = (H[0] + H[2] - H[1] - H[3]) / (4 * b);               // positive: the left is higher
+      ground = Math.max((H[0] + H[1] + H[2] + H[3]) / 4, ground - 0.1);   // over a sharp ridge the belly rides on it
+    }
+    this.paved = paved; this.climb = climb;
+    ground += 0.12;
+    const up = (climb * this.vf - side * this.vr) / Math.hypot(1, climb * rough);      // how fast the ground rises under the car (from its slope: the height itself can step where two roads meet)
+
+    // ---- Height
+    const R = RIDE;
+    if (this.air) {
+      this.vy -= R.gravity * dt;
+      P.y += this.vy * dt;
+      this.airTime += dt;
+      this.lift = P.y - ground;
+      if (this.lift < 0.04) { this.air = false; this._bump(up - this.vy, 5); }
+    } else if (rough < 0.05) {
+      this.lift *= Math.exp(-12 * dt);
+      P.y = ground + this.lift;
+      this.vy = up;
+    } else {
+      const rest = R.gravity / R.spring;
+      this.vy += (Math.max(0, R.spring * (rest - this.lift) + R.damp * (up - this.vy)) - R.gravity) * dt;
+      P.y += this.vy * dt;
+      this.lift = P.y - ground;
+      if (this.lift < -R.dip) { const hit = up - this.vy; this.lift = -R.dip; this.vy = up; this._bump(hit, 2.5); }
+      if (this.lift > R.light) { this.air = true; this.airTime = 0; this.vy = Math.min(this.vy, R.rise); }
+    }
+    if (!this.air && this.lift < -R.dip) this.lift = -R.dip;
+    P.y = ground + this.lift;
+
+    // ---- Tilt
+    const pitch = -Math.atan(climb), roll = Math.atan(side);
+    if (this.air) {        // the nose follows the arc of the jump
+      this.pitchRate += ((-Math.atan2(this.vy, Math.max(12, Math.abs(this.vf))) * 0.7 - this.pitch) * 7 - this.pitchRate * 3) * dt;
+      this.rollRate += (-this.roll * 3 - this.rollRate * 2) * dt;
+    } else if (rough < 0.05) {
+      const k = Math.min(1, dt * 12);
+      this.pitch += (pitch - this.pitch) * k; this.roll += (roll - this.roll) * k;
+      this.pitchRate = this.rollRate = 0;
+    } else {
+      this.pitchRate += ((pitch - this.pitch) * R.turn - this.pitchRate * R.turnDamp) * dt;
+      this.rollRate += ((roll - this.roll) * R.turn - this.rollRate * R.turnDamp) * dt;
+    }
+    this.pitch += this.pitchRate * dt; this.roll += this.rollRate * dt;
+
+    // ---- Gravity along and across the slope
+    if (this.air) return;
+    const steep = Math.hypot(climb, side), v = Math.abs(this.vf), idle = this.input.throttle === 0 && this.input.brake === 0;
+    if (rough > 0.5 && steep < R.hold && v < 1.2 && idle) return;       // parked on a hillside
+    this.vf -= 9.81 * climb * mix(0.6, 1 / Math.hypot(1, climb), rough) * dt;
+    if (rough > 0.05) this.vr += 9.81 * side / Math.hypot(1, side) * rough * (steep > R.hold ? 1 : Math.min(1, v / 4)) * dt;
+  }
+
+  /** The springs bottomed out, or the car came down from a jump, `hit` m/s harder than the ground gave way: past `free` it costs speed. */
+  _bump(hit, free) {
+    if (hit > this.landed) this.landed = hit;
+    if (hit > free) { const keep = 1 - Math.min(0.4, (hit - free) * 0.035); this.vf *= keep; this.vr *= keep; }
+  }
+
+  /** Wheels that reach down into dips and up over bumps while the body floats above them. */
+  _hangWheels() {
+    const sinP = Math.sin(this.pitch), sinR = Math.sin(this.roll) * Math.cos(this.pitch), loose = this.rough > 0.02 || Math.abs(this.lift) > 0.01;
+    if (!loose && !this.hanging) return;
+    for (const w of this.wheels) {
+      const p = w.parent.position, base = (w.parent.userData.restY ??= p.y);
+      const ground = this.paved ? this.pos.y - this.lift : this.wheelY[(p.z > 0 ? 0 : 2) + (p.x > 0 ? 0 : 1)] + 0.12;
+      p.y = loose ? base + clamp(ground - (this.pos.y + p.x * sinR - p.z * sinP), -0.16, 0.12) : base;
+    }
+    this.hanging = loose;
+  }
+
+  updateMesh() {
     this.mesh.position.copy(this.pos);
-    this.mesh.rotation.set(this.pitch, this.heading, 0, 'YXZ');
+    this.mesh.rotation.set(this.pitch, this.heading, this.roll, 'YXZ');
+    this._hangWheels();
     // Body roll/pitch: only the painted shell moves, wheels stay planted.
     // Positive latAccel = turning right (yawRate > 0) -> body leans out to the left (+z roll lifts the left side).
     const roll = clamp(-this.latAccel * 0.0028, -0.06, 0.06);

@@ -194,15 +194,15 @@ export class AudioSystem {
     o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
   }
 
-  impact(strength = 1) {
+  /** A thud; with a higher `tone` (Hz) and longer, a splash. */
+  impact(strength = 1, tone = 500, len = 0.18) {
     if (!this.ctx) return;
     const c = this.ctx, t = c.currentTime;
-    const len = 0.18;
     const buf = c.createBuffer(1, c.sampleRate * len, c.sampleRate);
     const d = buf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
     const src = c.createBufferSource(); src.buffer = buf;
-    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 500;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = tone;
     const g = c.createGain(); g.gain.value = Math.min(0.6, 0.15 + strength * 0.03);
     src.connect(f); f.connect(g); g.connect(this.master); src.start(t);
   }

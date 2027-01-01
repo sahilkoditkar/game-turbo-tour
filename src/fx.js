@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 
 const clamp = THREE.MathUtils.clamp;
+/** What the wheels throw up off the road in each region: colour and how much of it. */
+const DUST = { grass: [0x9c9470, 0.45], forest: [0x877a5e, 0.5], desert: [0xd6ae7c, 1], alpine: [0xf2f6fc, 1], coast: [0xd6c8a0, 0.8], city: [0x9a9890, 0.3] };
 const ROAD_LIFT = 0.12; // the road surface sits this far above the centreline samples (see Track._buildMeshes)
 
 const SKID_VERT = /* glsl */`
@@ -73,7 +75,7 @@ function makePuffTexture() {
  * How hard a car's tyres are sliding, 0..1. Rear axle lets go in a drift; the
  * handbrake locks the rears on a straight too.
  */
-export function slideIntensity(car) {
+function slideIntensity(car) {
   const v = car.speed;
   if (v < 3) return 0;
   let k = car.slide * clamp((Math.abs(car.vr) - 1.5) / 6, 0, 1);
@@ -158,6 +160,8 @@ export class DriftFx {
     this.sprayColor = new THREE.Color(0xeaf4f6).multiplyScalar(dim);
     this.dustColor = new THREE.Color(th.groundAlt).lerp(new THREE.Color(0xffffff), 0.25).multiplyScalar(dim);
 
+    this.dusts = Object.fromEntries(Object.entries(DUST).map(([k, [c, much]]) => [k, { color: new THREE.Color(c).multiplyScalar(dim), much }]));
+
     // Per-wheel trail state, keyed by wheel object
     this.trails = new Map();
     this.tmp = new THREE.Vector3();
@@ -182,10 +186,17 @@ export class DriftFx {
     const fx = sinH, fz = cosH;          // forward
     const lx = cosH, lz = -sinH;         // car-local +x (left side)
     const track = this.track;
-    // splashing through the edge of a river
+    // splashing through a river: a wave as the car goes in, then spray from the wheels
+    if (car.plunge) { for (let k = 0; k < 26 * car.plunge; k++) this._spawnPuff(car, car.pos.x + fx * (1 + Math.random()) + lx * (Math.random() * 3 - 1.5), car.pos.z + fz * (1 + Math.random()) + lz * (Math.random() * 3 - 1.5), 1, false, this.sprayColor); car.plunge = 0; }
     if (car.wade > 0.05 && car.speed > 2) {
-      car.splash = (car.splash || 0) + dt * 60 * car.wade;
+      car.splash = (car.splash || 0) + dt * 60 * car.wade * Math.min(1, car.speed / 12);
       for (; car.splash >= 1; car.splash -= 1) { const s = Math.random() < 0.5 ? 1 : -1, a = 1.7 - Math.random() * 1.4; this._spawnPuff(car, car.pos.x + fx * a + lx * s, car.pos.z + fz * a + lz * s, 1, false, this.sprayColor); }
+    }
+    // off the road: what the ground there is made of (looked up a few times a second)
+    let dust = null;
+    if (car.rough > 0.3 && track.regionAt && !(car.wade > 0.1)) {
+      if (!car.dust || (car.dustAge += dt) > 0.3) { car.dust = this.dusts[track.regionAt(car.pos.x, car.pos.z).id]; car.dustAge = 0; }
+      dust = car.dust;
     }
     for (const w of car.wheels) {
       const front = car.frontWheels.includes(w.parent);
@@ -200,7 +211,7 @@ export class DriftFx {
       const onRoad = Math.abs(track.lateral(this.tmp.set(wx, 0, wz), car.trackIdx)) < track.samples[car.trackIdx].hw + 0.9;
       const marking = wk > 0.08 && onRoad;
       if (marking) {
-        const y = track.heightAtPos(this.tmp, car.trackIdx) + ROAD_LIFT + 0.02;
+        const y = track.heightAtPos(this.tmp, car.trackIdx, car.pos.y) + ROAD_LIFT + 0.02;
         if (!trail.on) { trail.on = true; trail.x = wx; trail.z = wz; trail.lx = 0; trail.lz = 0; trail.a = wk * 0.7; }
         else {
           const dx = wx - trail.x, dz = wz - trail.z, d = Math.hypot(dx, dz);
@@ -217,11 +228,20 @@ export class DriftFx {
       } else trail.on = false;
 
       // Smoke off sliding tyres; dust when off the road.
-      if (wk > 0.1 && car.speed > 3) {
-        trail.acc += dt * (front ? 14 : 26) * wk;
-        while (trail.acc >= 1) { trail.acc -= 1; this._spawnPuff(car, wx, wz, wk, onRoad && !car.offroad); }
+      if (car.air) continue;
+      const slip = wk > 0.1 && car.speed > 3 ? wk : 0, plume = dust && !front ? dust.much * clamp((car.speed - 5) / 22, 0, 1) : 0;
+      if (slip || plume) {
+        trail.acc += dt * Math.max((front ? 14 : 26) * slip, 24 * plume);
+        while (trail.acc >= 1) { trail.acc -= 1; this._spawnPuff(car, wx, wz, Math.max(slip, plume * 0.8), onRoad && !car.offroad, dust && dust.color); }
       }
     }
+  }
+
+  /** A burst from under all four wheels when a car comes down from a jump at `hit` m/s. */
+  land(car, hit) {
+    if (!car.dust || car.rough < 0.3) return;
+    const fx = Math.sin(car.heading), fz = Math.cos(car.heading);
+    for (const w of car.wheels) { const p = w.parent.position; for (let k = 0; k < Math.min(6, hit * 0.7); k++) this._spawnPuff(car, car.pos.x + fx * p.z + fz * p.x, car.pos.z + fz * p.z - fx * p.x, 1, false, car.dust.color); }
   }
 
   _pushSeg(x0, y, z0, x1, z1, x2, y2, z2, x3, z3, a01, a23) {
@@ -253,7 +273,7 @@ export class DriftFx {
     p.a0 = (rubber ? 0.5 : 0.42) * clamp(k, 0.3, 1);
     p.s0 = 0.6 + Math.random() * 0.3;
     p.s1 = (rubber ? 2.4 : 3.2) + Math.random() * 1.2;
-    const y = this.track.heightAtPos(this.tmp.set(x, 0, z), car.trackIdx) + ROAD_LIFT + 0.25;
+    const y = car.wade > 0.1 ? car.pos.y + 0.75 * car.wade : this.track.heightAtPos(this.tmp.set(x, 0, z), car.trackIdx, car.pos.y) + ROAD_LIFT + 0.25;
     this.puffPos.setXYZ(i, x + r() * 0.4, y, z + r() * 0.4);
     const c = color || (rubber ? this.smokeColor : this.dustColor);
     this.puffColor.setXYZ(i, c.r, c.g, c.b);

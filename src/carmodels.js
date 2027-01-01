@@ -260,7 +260,7 @@ function contactShadow(shape) {
 }
 
 /** Beyond this distance (metres) a car from buildCarLOD is drawn as its one-piece version. */
-export const CAR_LITE_FROM = 45;
+const CAR_LITE_FROM = 45;
 
 /**
  * A car that switches (THREE.LOD, chosen per camera each frame) between full detail up close,
@@ -278,5 +278,3 @@ export function buildCarLOD(shape, color, quality = 'high', { liteShadow = false
   lod.userData = full.userData;
   return lod;
 }
-
-export const MODEL_IDS = Object.keys(DESIGNS);

@@ -142,6 +142,8 @@ export const cameraPrefs = { view: 0, shake: true, calm: false };
  * car's heading, and vertical tracking is low-passed so crests and dips don't shake the view.
  * The bonnet view turns with the car. `cameraPrefs.calm` (reduced motion) keeps the field of
  * view still and leaves out the shake. `tmp` is a scratch Vector3.
+ * Off the road the camera tilts with the hillside, so the way ahead shows both up and down hill;
+ * with `cam.userData.ground` (height of the land at x, z) it never dips under the ground.
  */
 export function updateChaseCamera(cam, car, dt, tmp) {
   const ud = cam.userData, V = VIEWS[cameraPrefs.view] || VIEWS[0], onCar = V.dist < 0;
@@ -156,10 +158,13 @@ export function updateChaseCamera(cam, car, dt, tmp) {
   const height = V.height + (calm ? 0.5 : speedF) * V.heightV;
   const fx = Math.sin(h), fz = Math.cos(h);
   const ky = 1 - Math.exp(-dt * (onCar ? 22 : 7));
-  if (ud.y === undefined || dt >= 1) { ud.y = car.pos.y; ud.lookY = car.pos.y; }
+  if (ud.y === undefined || dt >= 1) { ud.y = car.pos.y; ud.lookY = car.pos.y; ud.tilt = 0; }
+  const tilt = onCar || car.air ? 0 : clamp(car.climb || 0, -0.7, 0.7) * (car.rough || 0) * 0.75;
+  ud.tilt += (tilt - ud.tilt) * (1 - Math.exp(-dt * (car.air ? 1 : 3.5)));
   ud.y += (car.pos.y - ud.y) * ky;
   ud.lookY += (car.pos.y - ud.lookY) * ky;
-  cam.position.set(car.pos.x - fx * dist, ud.y + height, car.pos.z - fz * dist);
+  cam.position.set(car.pos.x - fx * dist, ud.y + height + dist * (onCar ? Math.tan(car.pitch || 0) : -ud.tilt), car.pos.z - fz * dist);
+  if (ud.ground) cam.position.y = Math.max(cam.position.y, ud.ground(cam.position.x, cam.position.z) + (onCar ? 0.4 : 1.3));
   if (ud.shake > 0.01) {
     if (cameraPrefs.shake && !calm) {
       const k = onCar ? 0.35 : 1;
@@ -170,7 +175,7 @@ export function updateChaseCamera(cam, car, dt, tmp) {
   }
   const sinH = Math.sin(car.heading), cosH = Math.cos(car.heading);
   const slope = onCar ? -Math.tan(car.pitch || 0) * V.look : 0;     // over a crest the bonnet points where the road goes
-  tmp.set(car.pos.x + sinH * V.look, ud.lookY + V.lookY + slope, car.pos.z + cosH * V.look);
+  tmp.set(car.pos.x + sinH * V.look, ud.lookY + V.lookY + slope + V.look * ud.tilt, car.pos.z + cosH * V.look);
   cam.lookAt(tmp);
   const fov = calm ? 70 : 66 + speedF * 14;
   if (Math.abs(cam.fov - fov) > 0.1) { cam.fov += (fov - cam.fov) * Math.min(1, dt * 4); cam.updateProjectionMatrix(); }

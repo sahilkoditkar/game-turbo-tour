@@ -10,7 +10,7 @@ import { TRACKS } from './tracks.js';
 import { REGION_IDS, defaultTurf, seriesGrid } from './takeover.js';
 import { TOUCH_DEFAULTS, TOUCH_LAYOUTS, SCHEMES } from './input.js';
 
-export const SAVE_VERSION = 2;
+const SAVE_VERSION = 2;
 export const NAME_MAX = 14;
 /** The player's row in a championship table, whatever name they race under (a rename used to lose the points). */
 export const PLAYER_KEY = '@player';
@@ -33,7 +33,7 @@ export function cleanName(v, fallback = 'You') {
   return Array.from(s).slice(0, NAME_MAX).join('').trim() || fallback;
 }
 
-export function defaultSettings() {
+function defaultSettings() {
   return {
     rev: SAVE_VERSION,
     quality: 'auto', fps: 0, volume: 0.7, sound: true, p1Control: 'wasd', p2Control: 'arrows',
@@ -76,7 +76,7 @@ function cleanKeys(v) {
   return out;
 }
 
-export function cleanSettings(v) {
+function cleanSettings(v) {
   const s = obj(v), d = defaultSettings();
   const control = (c, f) => (typeof c === 'string' && /^(wasd|arrows|touch|pad\d{1,2})$/.test(c) ? c : f);
   let quality = oneOf(s.quality, ['auto', 'low', 'medium', 'high'], d.quality);

@@ -63,7 +63,7 @@ export const defaultTurf = () => Object.fromEntries(REGION_IDS.map((r) => [r, { 
 const starsOf = (value, thresholds) => thresholds.reduce((n, t) => n + (value >= t ? 1 : 0), 0);
 
 /** Ground taken by what is already in the save: `items` = the markers and boards standing in the region. */
-export function groundFrom(prog, items) {
+function groundFrom(prog, items) {
   let g = 0;
   for (const m of items) {
     if (m.kind === 'event') { const p = prog.events[m.id]; if (p) g += p === 1 ? GROUND.win : p <= 3 ? GROUND.podium : GROUND.finish; }

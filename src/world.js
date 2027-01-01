@@ -35,6 +35,11 @@ export function fbm(x, z, s, oct = 3, seed = 0) {
   for (let i = 0; i < oct; i++) { sum += amp * vnoise(x * f + seed * 17.3, z * f - seed * 9.1); norm += amp; amp *= 0.5; f *= 2.05; }
   return sum / norm;
 }
+/** Metres between the vertices of the terrain mesh. */
+export const TERRAIN_CELL = 10;
+export const FORD = 0.58;            // how deep a car stands in a river (m): up to its door sills, however deep the bed looks
+const FAR_RINGS = 20;         // 40 m cells to search for the nearest road: no land is further from one
+
 export function smoothstep(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 
 // ------------------------------------------------------------------ Coastline
@@ -135,6 +140,7 @@ export class World {
     this._placeItems();
     yield 'Planting villages and farms';
     this._placeProps();
+    this.vertices = null;      // the ground has settled: forget heights asked for along the way
   }
 
   /** The same world, built with `tick(label, fraction)` awaited between steps. */
@@ -147,8 +153,11 @@ export class World {
   }
 
   // ------------------------------------------------------------ Regions & terrain
-  /** Blend weights of each region at a point; they sum to 1. */
-  regionWeights(x, z) {
+  /**
+   * How much each region shapes the land at a point (they sum to 1): circles with wide, soft
+   * edges, and plain country in every gap between them. Only for heights: see regionWeights.
+   */
+  landWeights(x, z) {
     const w = {};
     let sum = 0;
     for (const r of REGIONS) {
@@ -165,6 +174,36 @@ export class World {
     return w;
   }
 
+  /**
+   * Which region a point belongs to, as shares that sum to 1: its ground, plants, name and map
+   * colour. Each region is one piece. Meadowvale is the middle of the island only: the gaps
+   * further out go to a neighbour (north: whichever of Frostpeak, Pinewood and Red Mesa is
+   * nearest; east: Red Mesa, and by Turbo City Azure Shore). Where two meet, one takes over
+   * from the other within about 200 m, so a border is easy to see.
+   */
+  regionWeights(x, z) {
+    const w = this.landWeights(x, z);
+    if (z > 900) {
+      // Azure Shore's border: level in the west, then slanting up to the city, north of the Island Ring's southern curve
+      const slant = Math.max(1230, 1490 - 0.2 * x) - 150 * fbm(x, z, 640, 2, 14), west = smoothstep(-1700, -1950, x);
+      const border = slant + (1915 - slant) * west, south = w.grass + w.coast, k = smoothstep(border - 150, border + 150, z);
+      w.coast = south * k; w.grass = south * (1 - k);
+    }
+    if (w.grass > 0.001 && (z < -900 || x > 1700)) {
+      const wob = 130 * fbm(x, z, 520, 2, 15);
+      const north = smoothstep(-1150, -1550, z + wob), east = smoothstep(1950, 2350, x + wob) * (1 - north), shore = smoothstep(850, 1250, z + wob);
+      let sum = 0; const near = {};
+      for (const r of REGIONS) if (r.r && r.id !== 'city') sum += near[r.id] = Math.exp(-(Math.hypot(x - r.cx, z - r.cz) - r.r) / 90);
+      for (const k in near) w[k] += w.grass * north * near[k] / sum;
+      w.desert += w.grass * east * (1 - shore); w.coast += w.grass * east * shore;
+      w.grass *= 1 - north - east;
+    }
+    let sum = 0;
+    for (const k in w) sum += w[k] = w[k] * w[k] * w[k];
+    for (const k in w) w[k] /= sum;
+    return w;
+  }
+
   /** Dominant region at a point. */
   regionAt(x, z) {
     const w = this.regionWeights(x, z);
@@ -175,7 +214,7 @@ export class World {
 
   /** Natural ground height before roads are cut in. */
   baseHeight(x, z) {
-    const w = this.regionWeights(x, z);
+    const w = this.landWeights(x, z);
     let h = 0;
     if (w.grass > 0.001) h += w.grass * (11 * fbm(x, z, 720, 3, 1) + 3 * fbm(x, z, 150, 2, 2));
     if (w.forest > 0.001) h += w.forest * (14 + 34 * fbm(x, z, 640, 3, 3) + 6 * fbm(x, z, 140, 2, 4));
@@ -224,6 +263,26 @@ export class World {
     return h;
   }
 
+  /**
+   * Height of the ground as it is drawn: the terrain mesh has a vertex every TERRAIN_CELL metres
+   * and flat triangles between them, which on a hillside is up to metres away from terrainHeight.
+   * Cars stand on this. Vertex heights are kept in a table that covers 640 m around the last places asked for.
+   */
+  groundAt(x, z) {
+    const gx = x / TERRAIN_CELL, gz = z / TERRAIN_CELL, i = Math.floor(gx), j = Math.floor(gz), u = gx - i, v = gz - j;
+    const b = this._vertexHeight(i, j + 1), d = this._vertexHeight(i + 1, j);
+    if (u + v < 1) { const a = this._vertexHeight(i, j); return a + u * (d - a) + v * (b - a); }
+    const c = this._vertexHeight(i + 1, j + 1);
+    return c + (1 - u) * (b - c) + (1 - v) * (d - c);
+  }
+
+  _vertexHeight(i, j) {
+    const T = this.vertices || (this.vertices = { key: new Int32Array(4096).fill(-1), h: new Float32Array(4096) });
+    const at = ((i & 63) << 6) | (j & 63), key = (i + 2048) * 4096 + j + 2048;
+    if (T.key[at] !== key) { T.key[at] = key; T.h[at] = this.terrainHeight(i * TERRAIN_CELL, j * TERRAIN_CELL); }
+    return T.h[at];
+  }
+
   /** Level ground under buildings with a forecourt (the Home Garage): flat inside, blended out over 30 m. */
   _onPads(x, z, h) {
     for (const p of this.pads || []) {
@@ -244,7 +303,7 @@ export class World {
     const sampled = ROADS.map(def => ({ def: widened(def), pts: sampleSpline(def.points, SPACING * 2, !def.closed, def.straight) }));
     const SNAP = 230, EDGE = WORLD_HALF - 120;
     const RANK = { highway: 4, road: 3, street: 2, lane: 1, dirt: 0 };
-    return sampled.map(({ def, pts }, ri) => {
+    return sampled.map(({ def }, ri) => {
       if (def.closed) return def;
       const points = def.points.map(p => [p[0], p[1]]);
       for (const end of [0, points.length - 1]) {
@@ -542,16 +601,18 @@ export class World {
     const orig = new Float32Array(N);
     for (let k = 0; k < N; k++) orig[k] = this.samples[road.i0 + k].p.y;
     const corr = new Float32Array(N), inZone = new Uint8Array(N);
-    const edge = Z.map(z => ({ a: null, b: null }));
-    Z.forEach((z, zi) => {
+    const edge = Z.map(() => ({ a: null, b: null }));
+    Z.forEach((z) => {
       for (const [k, v] of z.ys) {
         const s = this.samples[road.i0 + k];
         corr[k] = v.y - orig[k]; inZone[k] = 1;
         s.yl = v.yl; s.yr = v.yr; s.jroad = v.major; s.jhint = v.hint;
       }
+    });
+    Z.forEach((z, zi) => {          // (where two junctions overlap, the later one's heights hold)
       const ka = W(z.a), kb = W(z.b);
-      if (ka >= 0 && ka < N && z.ys.has(ka)) edge[zi].a = z.ys.get(ka).y - orig[ka];
-      if (kb >= 0 && kb < N && z.ys.has(kb)) edge[zi].b = z.ys.get(kb).y - orig[kb];
+      if (ka >= 0 && ka < N && z.ys.has(ka)) edge[zi].a = corr[ka];
+      if (kb >= 0 && kb < N && z.ys.has(kb)) edge[zi].b = corr[kb];
     });
     const ramp = edge.map(e => Math.min(240, Math.max(20, Math.ceil((Math.max(Math.abs(e.a || 0), Math.abs(e.b || 0)) * 1.6) / (0.02 * SPACING)))));
     for (let k = 0; k < N; k++) {
@@ -571,6 +632,20 @@ export class World {
       if (den > 0) corr[k] = (num / den) * fmax;
     }
     for (let k = 0; k < N; k++) this.samples[road.i0 + k].p.y = orig[k] + corr[k];
+    // the tilt eases out along the road on either side of a junction
+    Z.forEach((z) => {
+      for (const [end, way] of [[z.a, -1], [z.b, 1]]) {
+        const from = W(end), e = from >= 0 && from < N && inZone[from] ? this.samples[road.i0 + from] : null;
+        if (!e) continue;
+        const l = e.yl - e.p.y, r = e.yr - e.p.y, over = 4 + Math.ceil(Math.max(Math.abs(l), Math.abs(r)) / 0.06);
+        for (let m = 1; m < over; m++) {
+          const k = W(end + way * m);
+          if (k < 0 || k >= N || inZone[k]) break;
+          const s = this.samples[road.i0 + k], f = 0.5 + 0.5 * Math.cos(Math.PI * m / over);
+          s.yl = s.p.y + l * f; s.yr = s.p.y + r * f;
+        }
+      }
+    });
   }
 
   /**
@@ -592,7 +667,7 @@ export class World {
     return { y: s.p.y + (o.p.y - s.p.y) * Math.abs(f), idx: best };
   }
 
-  /** A sample's surface height at lateral offset `lat` (tilted inside junctions). */
+  /** A sample's surface height at lateral offset `lat` (tilted in and around junctions). */
   surfaceAt(s, lat) {
     if (s.yl === undefined) return s.p.y;
     const t = Math.max(-1, Math.min(1, lat / s.hw));
@@ -700,7 +775,8 @@ export class World {
         if (Math.abs(this.lateral(pos, best)) <= hw + 1.5 && bd < (hw + 4) * (hw + 4)) return best;
       }
     }
-    const r = this.nearestGlobal(pos.x, pos.z, 3);
+    let r = this.nearestGlobal(pos.x, pos.z, 3);
+    if (r.idx < 0) r = this.nearestGlobal(pos.x, pos.z, FAR_RINGS);     // out in the wilds
     if (r.idx >= 0) return r.idx;
     return hint === null || hint === undefined ? 0 : hint;
   }
@@ -722,15 +798,37 @@ export class World {
 
   progressAt(pos, idx) { return idx + Math.max(-0.5, Math.min(0.5, this._param(pos, idx))); }
 
-  /** Road height between samples (Catmull-Rom), or terrain height once off the road. */
-  heightAtPos(pos, idx) {
+  /** Is something at height y down in the river under this bit of road, rather than on the bridge? */
+  underBridge(s, y) { return !!s.br && y < s.p.y - 1.6; }
+
+  /**
+   * The bank under the end of a bridge, where there is no room left between the ground and the deck:
+   * the way back out (along the road, towards the river) and how far into it a car below the deck is, or null.
+   */
+  abutment(pos, idx) {
+    const s = this.samples[idx];
+    if (!this.underBridge(s, pos.y) || Math.abs(this.lateral(pos, idx)) > s.hw + 3 || Math.hypot(pos.x - s.p.x, pos.z - s.p.z) > s.hw + 6) return null;
+    const over = this.groundAt(pos.x, pos.z) - (s.p.y - 1.9);
+    if (over <= 0) return null;
+    const rise = (this.groundAt(pos.x + s.t.x * 2, pos.z + s.t.z * 2) - this.groundAt(pos.x - s.t.x * 2, pos.z - s.t.z * 2)) / 4, way = rise > 0 ? -1 : 1;
+    return { x: s.t.x * way, z: s.t.z * way, depth: Math.min(0.6, over / Math.max(0.3, Math.abs(rise))) };
+  }
+
+  /** Is a car here off the road that sample `idx` belongs to: past its edge, or past its end? */
+  offRoad(pos, idx) {
+    const s = this.samples[idx], dx = pos.x - s.p.x, dz = pos.z - s.p.z;
+    return this.underBridge(s, pos.y) || Math.abs(dx * s.n.x + dz * s.n.z) > s.hw + 0.6 || dx * dx + dz * dz > (s.hw + 6) * (s.hw + 6);
+  }
+
+  /** Road height between samples (Catmull-Rom), or the ground as drawn once off the road. Cars stand 0.12 m above this (the road's surface is drawn there); in grass their wheels sink in 3 cm. `y`: how high the car is now, to tell a bridge from the river below it. */
+  heightAtPos(pos, idx, y = Infinity) {
     const s = this.samples[idx];
     const lat = Math.abs(this.lateral(pos, idx));
     const road = this.roads[s.road];
     const dist = Math.hypot(pos.x - s.p.x, pos.z - s.p.z);
-    const onRoad = lat <= s.hw + 1.2 && dist < s.hw + 6;
+    const near = dist < s.hw + 6 && !this.underBridge(s, y), onRoad = lat <= s.hw + 1.2 && near;
     let roadY;
-    if (onRoad || lat < s.hw + 3) {
+    if (near && lat < s.hw + 3) {
       let f = Math.max(-1, Math.min(1, this._param(pos, idx)));
       let i1 = idx, u = f;
       if (f < 0) { i1 = this.roadWrap(road, idx - 1, true); u = f + 1; }
@@ -738,11 +836,15 @@ export class World {
       const h2 = this.samples[this.roadWrap(road, i1 + 1, true)].p.y, h3 = this.samples[this.roadWrap(road, i1 + 2, true)].p.y;
       const u2 = u * u, u3 = u2 * u;
       roadY = 0.5 * ((2 * h1) + (-h0 + h2) * u + (2 * h0 - 5 * h1 + 4 * h2 - h3) * u2 + (-h0 + 3 * h1 - 3 * h2 + h3) * u3);
+      const a = this.samples[i1], b = this.samples[this.roadWrap(road, i1 + 1, true)];
+      if (a.yl !== undefined || b.yl !== undefined) { const l = this.lateral(pos, idx); roadY += (this.surfaceAt(a, l) - h1) * (1 - u) + (this.surfaceAt(b, l) - h2) * u; }
       // inside a junction the minor road lies on the major road's surface
       if (s.jroad !== undefined) roadY = this.majorSurfaceY(this.roads[s.jroad], s.jhint, pos.x, pos.z).y;
       if (onRoad) return roadY;
     }
-    const ground = this.terrainHeight(pos.x, pos.z) + 0.06;
+    let ground = this.groundAt(pos.x, pos.z) - 0.15;
+    const rv = this.rivers.at(pos.x, pos.z);
+    if (rv && rv.d < 1) ground = Math.max(ground, rv.y - FORD);     // every river can be driven through
     if (roadY === undefined) return ground;
     const k = smoothstep(s.hw + 1.2, s.hw + 3, lat);
     return roadY * (1 - k) + ground * k;
@@ -761,7 +863,7 @@ export class World {
     }
     // off-road: finite difference of the terrain along the road tangent
     const d = 3;
-    const a = this.terrainHeight(pos.x - s.t.x * d, pos.z - s.t.z * d), b = this.terrainHeight(pos.x + s.t.x * d, pos.z + s.t.z * d);
+    const a = this.groundAt(pos.x - s.t.x * d, pos.z - s.t.z * d), b = this.groundAt(pos.x + s.t.x * d, pos.z + s.t.z * d);
     return (b - a) / (2 * d);
   }
 
@@ -992,13 +1094,13 @@ export class World {
 
   // ------------------------------------------------------------ City
   /**
-   * Buildings on whatever land the city's streets leave free, each turned to face its
-   * nearest street and kept a pavement's width off every road. A loose grid sets the
-   * general layout, then an infill sweep puts a building (a smaller one if need be) in
-   * every spot still big enough for one, so blocks are packed with an even gap between
-   * buildings, except for a few small tree-lined squares (CITY_PLAZAS). Taller towards
-   * the centre; the outskirts, one row along the outside of the outer streets, are low
-   * warehouses (all along the coast side) and shops. Shared by the 3D world and the maps.
+   * The city: a row of buildings along both sides of every street, standing shoulder to shoulder
+   * with their shop fronts at the pavement (an alley here and there), then bigger ones in the
+   * middle of the blocks where there is room. Tall in the centre; the outskirts, one row along
+   * the outside of the outer streets, are warehouses (all along the coast side) and low shops.
+   * A few small tree-lined squares stay open (CITY_PLAZAS). Shared by the 3D world and the maps.
+   * Each building: { x, z, w (along the street), d, h, hw, hd, r, rot (its front faces (sin rot,
+   * cos rot)), mat (0..1, its look), style, tower, fronts (sides with shops, see buildings.js) }.
    */
   _buildCity() {
     this.buildings = [];
@@ -1006,47 +1108,67 @@ export class World {
       const c = [cityNode(i, j), cityNode(i + 1, j), cityNode(i, j + 1), cityNode(i + 1, j + 1)];
       return { x: c.reduce((a, p) => a + p[0], 0) / 4, z: c.reduce((a, p) => a + p[1], 0) / 4, r: 30 };
     });
-    const SCALE = 1.9;                  // footprint size (the grid spreads out to match)
-    const GAP = 5;                      // clear ground between neighbouring buildings
-    const M = CITY_OUTSKIRTS;
-    /** Put a building here if it fits; true if it did. */
-    const tryPlace = (x, z, w, d, hr, mat) => {
-      const near = this.nearestGlobal(x, z, 3);
-      if (near.idx < 0) return false;
-      const s = this.samples[near.idx];
-      const half = Math.hypot(w, d) / 2;
-      if (near.dist - s.hw - 4.5 < half * 0.78) return false;          // keep a pavement's width off the road
-      // the outskirts are one row along each side: none diagonally past the rounded corners
-      const outX = x < CITY.x0 || x > CITY.x1, outZ = z < CITY.z0 || z > CITY.z1, outskirts = outX || outZ;
-      if ((outX && outZ) || (outskirts && near.dist - s.hw > M)) return false;
-      if (this.buildings.some(b => Math.hypot(b.x - x, b.z - z) < (b.r + half) * 0.8 + GAP)) return false;
-      if (this.plazas.some(q => Math.hypot(q.x - x, q.z - z) < q.r + half * 0.7)) return false;
-      // leave room for the garages placed later (Turbo Motors stands on the outskirts)
-      if (GARAGES.some(g => g.at && Math.hypot(g.at[0] - x, g.at[1] - z) < 80 + half)) return false;
-      const dc = Math.hypot(x - CITY.cx, z - CITY.cz);
-      const style = !outskirts ? 'office' : z > CITY.z1 || hr < 0.4 ? 'warehouse' : 'shop';
-      const h = style === 'warehouse' ? 7 + hr * 6 : style === 'shop' ? 6 + hr * 10
-        : dc < 230 ? 45 + hr * 90 : dc < 420 ? 18 + hr * 42 : 9 + hr * 18;
-      this.buildings.push({ x, z, w, d, h, hw: w / 2, hd: d / 2, r: half, rot: s.heading, mat, style });
+    const PAVEMENT = 5, M = CITY_OUTSKIRTS, rand = mulberry32(777);
+    // ground that stays open: the squares, the signs of the events, and the garages placed later
+    const open = [...this.plazas, ...GARAGES.filter((g) => g.at).map((g) => ({ x: g.at[0], z: g.at[1], r: 70 })),
+      ...EVENTS.map((e) => { const s = this.samples[this._itemIndex(e)]; return { x: s.p.x + s.n.x * e.side * (s.hw + 6), z: s.p.z + s.n.z * e.side * (s.hw + 6), r: 9 }; })];
+    const grid = new Map(), cell = (v) => Math.floor(v / 50);
+    const lot = (x, z, w, d, rot) => ({ x, z, w, d, hw: w / 2, hd: d / 2, r: Math.hypot(w, d) / 2, rot, c: Math.cos(rot), s: Math.sin(rot) });
+    /** Two footprints closer than `gap`? (Each turned its own way.) */
+    const touch = (a, b, gap) => {
+      const dx = b.x - a.x, dz = b.z - a.z;
+      if (Math.hypot(dx, dz) > a.r + b.r + gap) return false;
+      for (const [x, z] of [[a.c, -a.s], [a.s, a.c], [b.c, -b.s], [b.s, b.c]]) {
+        const half = (q) => q.hw * Math.abs(q.c * x - q.s * z) + q.hd * Math.abs(q.s * x + q.c * z);
+        if (Math.abs(dx * x + dz * z) > half(a) + half(b) + gap) return false;
+      }
       return true;
     };
-    // 1. A loose grid, centred on the city, with a few gaps left for plazas
-    const rand = mulberry32(777), STEP = 28 * SCALE;
-    const KX = Math.floor(((CITY.x1 - CITY.x0) / 2 + M) / STEP), KZ = Math.floor(((CITY.z1 - CITY.z0) / 2 + M) / STEP);
-    for (let kx = -KX; kx <= KX; kx++) for (let kz = -KZ; kz <= KZ; kz++) {
-      const x = CITY.cx + kx * STEP + (rand() - 0.5) * 7 * SCALE, z = CITY.cz + kz * STEP + (rand() - 0.5) * 7 * SCALE;
-      const w = (14 + rand() * 14) * SCALE, d = (14 + rand() * 14) * SCALE;
-      const plaza = rand() < 0.08, hr = rand(), mat = rand();
-      if (!plaza) tryPlace(x, z, w, d, hr, mat);
-    }
-    // 2. Infill wherever a building still fits (streets moved, blocks merged, the outskirts):
-    //    big buildings everywhere first, then medium, and small ones only in what is left
-    const fill = mulberry32(4242);
-    for (const [lo, hi, FILL] of [[24, 28, 12], [18, 24, 10], [14, 18, 8], [14, 14, 6]]) {
-      for (let x = CITY.x0 - M; x <= CITY.x1 + M; x += FILL) for (let z = CITY.z0 - M; z <= CITY.z1 + M; z += FILL) {
-        const hr = fill(), mat = fill(), w = (lo + fill() * (hi - lo)) * SCALE, d = (lo + fill() * (hi - lo)) * SCALE;
-        tryPlace(x, z, w, d, hr, mat);
+    /** How far a spot is from the edge of the nearest road. */
+    const toRoad = (x, z) => { const n = this.nearestGlobal(x, z, 2); return n.idx < 0 ? 80 : n.dist - this.samples[n.idx].hw; };
+    const at = (b, x, z) => [b.x + x * b.hw * b.c + z * b.hd * b.s, b.z - x * b.hw * b.s + z * b.hd * b.c];
+    const AROUND = [[-1, 1], [-0.33, 1], [0.33, 1], [1, 1], [1, 0.33], [1, -0.33], [1, -1], [0.33, -1], [-0.33, -1], [-1, -1], [-1, -0.33], [-1, 0.33]];
+    const fits = (b, gap) => {
+      const outX = b.x < CITY.x0 || b.x > CITY.x1, outZ = b.z < CITY.z0 || b.z > CITY.z1;
+      if ((outX && outZ) || b.x < CITY.x0 - M || b.x > CITY.x1 + M || b.z < CITY.z0 - M || b.z > CITY.z1 + M) return false;     // none diagonally past the corners
+      if (open.some((q) => Math.hypot(q.x - b.x, q.z - b.z) < q.r + b.r * 0.8)) return false;
+      for (let i = cell(b.x) - 1; i <= cell(b.x) + 1; i++) for (let j = cell(b.z) - 1; j <= cell(b.z) + 1; j++) if (grid.get(i * 1000 + j)?.some((o) => touch(b, o, gap))) return false;
+      return AROUND.every(([x, z]) => toRoad(...at(b, x, z)) > PAVEMENT - 0.5);
+    };
+    const put = (b, big) => {
+      const dc = Math.hypot(b.x - CITY.cx, b.z - CITY.cz), hr = rand(), mat = rand(), k = rand(), outskirts = b.x < CITY.x0 || b.x > CITY.x1 || b.z < CITY.z0 || b.z > CITY.z1;
+      const tower = big && !outskirts && dc < 420 && hr > 0.25;
+      const style = outskirts ? (b.z > CITY.z1 || hr < 0.35 ? 'shed' : k < 0.6 ? 'brick' : 'stone')
+        : tower || big ? ['glass', 'ribbon', 'piers', 'stone', 'glass'][Math.floor(k * 5)] : dc < 260 ? ['stone', 'piers', 'ribbon', 'brick', 'stone'][Math.floor(k * 5)] : ['brick', 'stone', 'brick', 'ribbon', 'brick'][Math.floor(k * 5)];
+      const h = style === 'shed' ? 7 + hr * 5 : outskirts ? 7 + hr * 8 : tower ? (dc < 230 ? 48 + hr * 80 : 30 + hr * 40) : dc < 260 ? 17 + hr * 16 : 9 + hr * 13;
+      let fronts = 0;
+      [[0, 1], [1, 0], [0, -1], [-1, 0]].forEach(([x, z], i) => { if (toRoad(...at(b, x, z)) < PAVEMENT + 4) fronts |= 1 << i; });
+      const { c, s, ...rest } = b, done = { ...rest, h, mat, style, tower, fronts };
+      const key = cell(b.x) * 1000 + cell(b.z);
+      grid.has(key) ? grid.get(key).push({ ...done, c, s }) : grid.set(key, [{ ...done, c, s }]);
+      this.buildings.push(done);
+    };
+    // 1. along the streets, house by house
+    for (const road of this.roads) if (road.kind === 'street') for (const side of [1, -1]) {
+      for (let m = 0; m < (road.n - 1) * SPACING;) {
+        const s0 = this.samples[road.i0 + Math.floor(m / SPACING)], big = Math.hypot(s0.p.x - CITY.cx, s0.p.z - CITY.cz) < 420 && rand() < 0.4;
+        const w = big ? 25 + rand() * 8 : 14 + rand() * 12, d = big ? 25 + rand() * 7 : 14 + rand() * 6, alley = rand() < 0.1 ? 5 : 0;
+        let done = null;
+        for (const [lw, ld] of [[w, d], [w * 0.7, Math.min(d, 16)], [11, 12]]) {
+          const q = Math.min(road.n - 1.001, (m + lw / 2) / SPACING), i = road.i0 + Math.floor(q), u = q - Math.floor(q), a = this.samples[i], b = this.samples[i + 1];
+          const off = side * (a.hw + PAVEMENT + ld / 2);
+          const b0 = lot(a.p.x + (b.p.x - a.p.x) * u + a.n.x * off, a.p.z + (b.p.z - a.p.z) * u + a.n.z * off, lw, ld, Math.atan2(-a.n.x * side, -a.n.z * side));
+          if (fits(b0, -0.6)) { done = b0; put(b0, big && lw === w); break; }
+        }
+        m += done ? done.w + alley : 2;
       }
+    }
+    // 2. the middle of the blocks, biggest first, each square to its nearest street
+    for (const [lo, hi, step] of [[24, 32, 14], [15, 20, 10]]) for (let x = CITY.x0; x <= CITY.x1; x += step) for (let z = CITY.z0; z <= CITY.z1; z += step) {
+      const near = this.nearestGlobal(x, z, 3), w = lo + rand() * (hi - lo), d = lo + rand() * (hi - lo);
+      if (near.idx < 0) continue;
+      const b = lot(x, z, w, d, this.samples[near.idx].heading);
+      if (fits(b, 6)) put(b, lo > 20);
     }
   }
 
@@ -1145,8 +1267,8 @@ Object.assign(World.prototype, {
     const m = this.samples[b.mid].p, line = [], colliders = [], out = this.samples[b.mid].hw + 1.15;
     for (let i = b.i0; i <= b.i1; i++) { const s = this.samples[i]; line.push({ x: s.p.x - m.x, y: s.p.y - m.y, z: s.p.z - m.z, nx: s.n.x, nz: s.n.z, bed: Math.min(s.p.y, this.terrainHeight(s.p.x, s.p.z)) - m.y }); }
     for (let i = b.i0; i < b.i1; i += 3) {
-      const a = this.samples[i], c = this.samples[Math.min(b.i1, i + 3)], len = Math.hypot(c.p.x - a.p.x, c.p.z - a.p.z), rot = Math.atan2(c.p.x - a.p.x, c.p.z - a.p.z);
-      for (const side of [1, -1]) colliders.push({ x: (a.p.x + c.p.x) / 2 + a.n.x * side * out, z: (a.p.z + c.p.z) / 2 + a.n.z * side * out, hw: 0.45, hd: len / 2 + 0.2, r: len / 2 + 0.6, rot });
+      const a = this.samples[i], c = this.samples[Math.min(b.i1, i + 3)], len = Math.hypot(c.p.x - a.p.x, c.p.z - a.p.z), rot = Math.atan2(c.p.x - a.p.x, c.p.z - a.p.z), deck = Math.min(a.p.y, c.p.y);
+      for (const side of [1, -1]) colliders.push({ x: (a.p.x + c.p.x) / 2 + a.n.x * side * out, z: (a.p.z + c.p.z) / 2 + a.n.z * side * out, hw: 0.45, hd: len / 2 + 0.2, r: len / 2 + 0.6, rot, deck });
     }
     const type = b.road.kind === 'dirt' ? 'timber' : b.road.kind === 'lane' ? 'stone' : 'steel';
     this.props.push({ kind: 'bridge', type, x: m.x, y: m.y, z: m.z, rot: 0, w: 1, d: 1, h: 1, r: 1, variant: 0, map: false, colliders, line, hw: this.samples[b.mid].hw, water: b.water - m.y, river: b.river.id });
@@ -1242,7 +1364,7 @@ Object.assign(World.prototype, {
           const x = s.p.x + s.n.x * side * (s.hw + 6), z = s.p.z + s.n.z * side * (s.hw + 6);
           if (!free(x, z, 2.8, 0.2, 10)) continue;
           const face = Math.atan2(-dir * s.t.x, -dir * s.t.z);   // board faces the oncoming driver
-          const p = add('sign', x, z, face, { text: other.name, left, right, kindOf: other.kind });
+          const p = add('sign', x, z, face, { text: other.name, left, right });
           p.colliders.push(...[-2.1, 2.1].map(l => ({ x: x + Math.cos(face) * l, z: z - Math.sin(face) * l, hw: 0.2, hd: 0.2, r: 0.3, rot: face })));
           this.signs.push(p);
         }

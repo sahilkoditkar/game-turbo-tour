@@ -78,7 +78,7 @@ class App {
     this.governor = new Governor();
     this.busy = false;             // something is loading: no frames, no second start
     this.dirty = true;             // draw one frame even though the game is paused
-    this.last = this.lastDraw = performance.now();
+    this.last = performance.now();
     this.perf = { frames: 0, cpu: 0, at: 0 };
     this._initTouchScreen();
     this.ui = new UI(this);
@@ -483,7 +483,7 @@ class App {
     if (this.garage3d) this.garage3d.dispose();
     this.garage3d = new GarageStage(this.renderer, marker.type);
     document.body.classList.add('in-garage');   // hides the driving HUD
-    this._worldPanel((close) => this.ui.garage({ inWorld: true, mode: marker.type, name: marker.name, stage: this.garage3d, onClose: close }), () => {
+    this._worldPanel((close) => this.ui.garage({ mode: marker.type, name: marker.name, stage: this.garage3d, onClose: close }), () => {
       this._closeGarageStage();
       hz.swapCar(); hz.onGarageClosed();
     });

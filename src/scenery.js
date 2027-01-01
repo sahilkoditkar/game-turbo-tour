@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { addVegetation, hasGrass } from './nature.js';
 import { mergeByMaterial } from './carkit.js';
-import { facadeMaterial, facadeUV } from './facade.js';
+import { Buildings, buildingMaterials } from './buildings.js';
 import { addGroundAttributes, groundMaterial, loopCycle, COVER } from './ground.js';
 import { bayMesh } from './water.js';
 
@@ -130,7 +130,7 @@ export function buildScenery(track, quality = 'high') {
 
   // Buildings for city theme
   if (th.buildings) {
-    const boxes = track.def.blocks ? streetFront(track, rand, hAt) : [], front = boxes.length;
+    const boxes = track.def.blocks ? streetFront(track, rand) : [], front = boxes.length;
     let tries = 0;
     while (boxes.length - front < Math.round(Math.min(400, (highQ ? 140 : 60) * Math.max(1, (extent + 500) * (extent + 500) / (1500 * 1500)))) && tries < 6000) {
       tries++;
@@ -139,12 +139,12 @@ export function buildScenery(track, quality = 'high') {
         const s = track.samples[Math.floor(rand() * track.count)], off = (rand() < 0.5 ? -1 : 1) * (60 + rand() * 170);
         x = s.p.x + s.n.x * off; z = s.p.z + s.n.z * off;
       }
-      const w = 14 + rand() * 22, d = 14 + rand() * 22;
-      if (!farFromTrack(x, z, track.wallOffset + Math.max(w, d) * 0.75 + 4)) continue;
-      if (boxes.some(o => o.rot ? Math.hypot(o.x - x, o.z - z) < (Math.hypot(o.w, o.d) + Math.hypot(w, d)) / 2 : Math.abs(o.x - x) < (o.w + w) / 2 + 3 && Math.abs(o.z - z) < (o.d + d) / 2 + 3)) continue;
-      boxes.push({ x, z, w, d, h: 18 + rand() * 90, hue: rand(), y: hAt(x, z) });
+      const tower = rand() < 0.6, w = tower ? 24 + rand() * 10 : 14 + rand() * 12, d = tower ? 24 + rand() * 10 : 14 + rand() * 12, r = Math.hypot(w, d) / 2;
+      if (!farFromTrack(x, z, track.wallOffset + r + 4) || boxes.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + r)) continue;
+      const near = track.samples[track.nearestGlobal(x, z).idx] || track.samples[0];
+      boxes.push({ x, z, w, d, r, rot: Math.atan2(near.p.x - x, near.p.z - z), tower, h: tower ? 35 + rand() * 75 : 14 + rand() * 18, style: (tower ? ['glass', 'ribbon', 'piers', 'glass'] : ['brick', 'stone', 'piers'])[Math.floor(rand() * (tower ? 4 : 3))] });
     }
-    addBuildings(g, boxes, rand, th.night);
+    addBuildings(g, track, boxes, rand, hAt, th.night, highQ);
     addStreetLights(g, track, highQ, th.night);
   }
 
@@ -178,8 +178,8 @@ export function buildScenery(track, quality = 'high') {
   return g;
 }
 
-/** A row of buildings down each side of the road, turned to face it, with a gap here and there. */
-function streetFront(track, rand, hAt) {
+/** A row of buildings down each side of the road, their shops facing it, with a side street here and there. */
+function streetFront(track, rand) {
   const out = [], n = track.count;
   // corners and edge middles of a footprint, for keeping clear of every part of the track
   const clear = (x, z, w, d, rot, gap) => {
@@ -193,91 +193,33 @@ function streetFront(track, rand, hAt) {
   for (const side of [-1, 1]) {
     let at = 20 + rand() * 20;
     while (at < track.length - 20) {
-      const w = 18 + rand() * 20, d = 16 + rand() * 16, i = Math.min(n - 1, Math.round((at + w / 2) / track.spacing)), s = track.samples[i];
-      at += w + 2;
-      if (rand() < 0.1) { at += 14; continue; }                 // a side street
+      const tower = rand() < 0.4, w = tower ? 25 + rand() * 9 : 15 + rand() * 12, d = tower ? 24 + rand() * 8 : 14 + rand() * 7, i = Math.min(n - 1, Math.round((at + w / 2) / track.spacing)), s = track.samples[i], k = rand(), h = rand();
+      at += w;
+      if (rand() < 0.1) { at += 12; continue; }                 // a side street
       if (side < 0 && (i < 32 || i > n - 32)) continue;          // the grandstand
-      const off = s.wall + 7 + d / 2, x = s.p.x + s.n.x * side * off, z = s.p.z + s.n.z * side * off;
-      if (!clear(x, z, w, d, s.heading + Math.PI / 2, 4)) continue;
+      const off = s.wall + 5 + d / 2, x = s.p.x + s.n.x * side * off, z = s.p.z + s.n.z * side * off, rot = Math.atan2(-s.n.x * side, -s.n.z * side);
+      if (!clear(x, z, w, d, rot, 3.5)) { at -= w - 6; continue; }
       const r = Math.hypot(w, d) / 2;
-      if (out.some((o) => Math.hypot(o.x - x, o.z - z) < (o.r + r) * 0.78)) continue;
-      out.push({ x, z, w, d, r, rot: s.heading + Math.PI / 2, h: 14 + rand() * rand() * 95, hue: rand(), y: hAt(x, z) });
+      if (out.some((o) => Math.hypot(o.x - x, o.z - z) < Math.min((o.r + r) * 0.78, (o.w + w) / 2 - 0.5))) { at -= w - 6; continue; }
+      out.push({ x, z, w, d, r, rot, tower, h: tower ? 40 + h * h * 75 : 13 + h * 18, style: (tower ? ['glass', 'ribbon', 'piers', 'glass'] : ['brick', 'stone', 'brick', 'piers', 'ribbon'])[Math.floor(k * (tower ? 4 : 5))] });
     }
   }
   return out;
 }
 
-const NEON = [0xff2d95, 0x00e5ff, 0xb46bff, 0xff8a00, 0x39ff88];
-
-/**
- * Towers. At night: dark blocks with lit rooms (see facade.js), neon strips round the roof line
- * and up a corner, and neon signs. The strips and signs skip tone mapping so they stay vivid, and
- * are merged into one mesh per colour; all the towers are one mesh. By day: painted walls, and
- * the signs are plain boards.
- */
-function addBuildings(g, boxes, rand, night = true) {
-  const towerMat = facadeMaterial('office', { night }), roofMat = new THREE.MeshStandardMaterial({ color: night ? 0x1a1c24 : 0x6f6e70, roughness: 1 });
-  const towers = [], roofs = [];
-  const neonMats = NEON.map(c => night ? new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.7), toneMapped: false }) : new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 }));
-  const glowHolder = new THREE.Group();
-  let block = glowHolder;      // signs and strips are placed in their building's own frame
-  const strip = (w, h, d, x, y, z, ci) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), neonMats[ci]); m.position.set(x, y, z); block.add(m); };
+/** The buildings along a circuit: shops at street level wherever a side looks onto the road. */
+function addBuildings(g, track, boxes, rand, hAt, night, highQ) {
+  const B = new Buildings({ night, detail: highQ });
   for (const b of boxes) {
-    const bx = { ...b, x: 0, z: 0 }, turn = b.rot || 0;
-    const put = (geo) => { if (turn) geo.rotateY(turn); return geo.translate(b.x, 0, b.z); };
-    block = new THREE.Group(); block.position.set(b.x, 0, b.z); block.rotation.y = turn; glowHolder.add(block);
-    const y0 = bx.y || 0;
-    const box = facadeUV(new THREE.BoxGeometry(bx.w, bx.h + 4, bx.d), bx.w, bx.h + 4, bx.d, 'office', Math.floor(rand() * 997));
-    box.translate(bx.x, y0 + bx.h / 2 - 2, bx.z);
-    towers.push(put(box));
-    const hut = new THREE.BoxGeometry(bx.w * 0.4, 3, bx.d * 0.35), lid = new THREE.BoxGeometry(bx.w + 0.5, 1, bx.d + 0.5);
-    hut.translate(bx.x + (bx.hue - 0.5) * bx.w * 0.4, y0 + bx.h + 1.5, bx.z); lid.translate(bx.x, y0 + bx.h - 0.2, bx.z);
-    roofs.push(put(hut), put(lid));
-    const ci = Math.floor(rand() * NEON.length), top = y0 + bx.h + 0.5;
-    if (rand() < (night ? 0.6 : 0)) {   // neon outline round the roof
-      const t = 0.5;
-      strip(bx.w + 1.4, t, t, bx.x, top, bx.z + bx.d / 2 + 0.45, ci);
-      strip(bx.w + 1.4, t, t, bx.x, top, bx.z - bx.d / 2 - 0.45, ci);
-      strip(t, t, bx.d + 1.4, bx.x + bx.w / 2 + 0.45, top, bx.z, ci);
-      strip(t, t, bx.d + 1.4, bx.x - bx.w / 2 - 0.45, top, bx.z, ci);
-    }
-    if (rand() < (night ? 0.3 : 0)) {   // a strip up one corner
-      const sx = rand() < 0.5 ? 1 : -1, sz = rand() < 0.5 ? 1 : -1;
-      strip(0.3, bx.h + 2, 0.3, bx.x + sx * bx.w / 2, y0 + bx.h / 2, bx.z + sz * bx.d / 2, ci);
-    }
-    if (rand() < 0.55) {  // a sign on a face
-      const face = Math.floor(rand() * 4), along = face < 2 ? bx.w : bx.d;
-      const sw = along * (0.35 + rand() * 0.3), sh = 1.4 + rand() * 1.6, sy = y0 + bx.h * (0.35 + rand() * 0.5);
-      const off = (face < 2 ? bx.d : bx.w) / 2 + 0.3, sgn = face % 2 ? -1 : 1;
-      if (face < 2) strip(sw, sh, 0.3, bx.x, sy, bx.z + sgn * off, (ci + 1) % NEON.length);
-      else strip(0.3, sh, sw, bx.x + sgn * off, sy, bx.z, (ci + 1) % NEON.length);
-    }
+    const c = Math.cos(b.rot), s = Math.sin(b.rot);
+    let fronts = 0;
+    [[0, b.d / 2], [b.w / 2, 0], [0, -b.d / 2], [-b.w / 2, 0]].forEach(([x, z], f) => {
+      const near = track.nearestGlobal(b.x + x * c + z * s, b.z - x * s + z * c);
+      if (near.idx >= 0 && near.dist < track.samples[near.idx].wall + 20) fronts |= 1 << f;
+    });
+    B.add({ ...b, y: hAt(b.x, b.z) + 0.03, seed: rand(), fronts });
   }
-  if (towers.length) g.add(new THREE.Mesh(concatGeometries(towers), towerMat), new THREE.Mesh(concatGeometries(roofs), roofMat));
-  mergeByMaterial(glowHolder);
-  for (const c of [...glowHolder.children]) if (c.isGroup) c.removeFromParent();   // the buildings' frames, empty now
-  glowHolder.traverse(o => { if (o.isMesh) o.castShadow = false; });
-  g.add(glowHolder);
-}
-
-/** Concatenate indexed geometries with the same attributes (already in place) into one; frees the parts. */
-function concatGeometries(list) {
-  const names = Object.keys(list[0].attributes);
-  let nv = 0, ni = 0;
-  for (const geo of list) { nv += geo.attributes.position.count; ni += geo.index.count; }
-  const out = new THREE.BufferGeometry(), idx = new Uint32Array(ni);
-  for (const n of names) out.setAttribute(n, new THREE.BufferAttribute(new Float32Array(nv * list[0].attributes[n].itemSize), list[0].attributes[n].itemSize));
-  let vo = 0, io = 0;
-  for (const geo of list) {
-    for (const n of names) out.attributes[n].array.set(geo.attributes[n].array, vo * geo.attributes[n].itemSize);
-    const I = geo.index.array;
-    for (let i = 0; i < I.length; i++) idx[io++] = I[i] + vo;
-    vo += geo.attributes.position.count;
-    geo.dispose();
-  }
-  out.setIndex(new THREE.BufferAttribute(idx, 1));
-  out.computeBoundingSphere();
-  return out;
+  g.add(...B.meshes(buildingMaterials(night, highQ)));
 }
 
 /** Soft round glow sprite (white core fading out) for lamp halos and light pools. */

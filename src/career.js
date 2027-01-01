@@ -64,7 +64,7 @@ export function seriesLock(profile, series) {
   return rank || level ? { rank, level } : null;
 }
 
-export function isSeriesUnlocked(profile, series) { return !seriesLock(profile, series); }
+function isSeriesUnlocked(profile, series) { return !seriesLock(profile, series); }
 
 export function playerStats(profile, carId = profile.selected) {
   const car = getCar(carId);

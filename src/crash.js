@@ -50,7 +50,7 @@ export function specOf(shape, extraMass = 0) {
 export function crashShake(dv) { return Math.min(0.8, 0.05 + dv * 0.045); }
 
 /** Restitution for a closing speed (m/s). */
-export function restitution(vn) { return 0.08 + 0.37 * Math.exp(-Math.abs(vn) / 8); }
+function restitution(vn) { return 0.08 + 0.37 * Math.exp(-Math.abs(vn) / 8); }
 
 function frame(b) {
   const fx = Math.sin(b.h), fz = Math.cos(b.h);
@@ -151,11 +151,9 @@ export function resolve(A, B, c) {
   B.vx += Jx * iB; B.vz += Jz * iB; B.w += (pBx * Jx + pBz * Jz) * iIB;
   const J = Math.hypot(Jx, Jz);
   return {
-    closing: -vn, e, impulse: J,
+    closing: -vn,
     dvA: J * iA, dvB: J * iB,                                   // each car's change of speed (m/s)
     dwA: Math.abs(pAx * Jx + pAz * Jz) * iIA, dwB: Math.abs(pBx * Jx + pBz * Jz) * iIB,   // and of yaw rate (rad/s)
-    // kinetic energy turned into bent metal and heat: ½ μ (1 - e²) vn², μ the reduced mass along n
-    energy: 0.5 * (1 / K) * (1 - e * e) * vn * vn,
   };
 }
 
@@ -189,6 +187,7 @@ export function applyToCar(car, b, dv, dw) {
 
 /** Collide two physics Cars; returns the crash numbers or null. */
 export function collideCars(a, b) {
+  if (Math.abs(a.pos.y - b.pos.y) > 2.5) return null;       // one on a bridge, the other below it
   const A = carBody(a), B = carBody(b);
   const c = contact(A, B);
   if (!c) return null;
