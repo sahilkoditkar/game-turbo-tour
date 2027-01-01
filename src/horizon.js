@@ -280,7 +280,7 @@ export class Horizon {
       }
       for (const [a, b] of runs(road, inJ)) {
         const sub = W.samples[road.i0 + (a % road.n)].jroad !== undefined ? -0.035 : 0;
-        add(this._strip(road, (s) => s.hw, (s) => -s.hw, yo + sub, yo + sub, uv, a, b, true), road.kind === 'dirt' ? mat : padMat);
+        add(this._strip(road, (s) => s.hw, (s) => -s.hw, yo + sub, yo + sub, uv, a, b), road.kind === 'dirt' ? mat : padMat);
       }
       // shoulders: a pavement kerb in the city, a sloping gravel verge elsewhere; dropped
       // on whichever side another road joins
@@ -291,10 +291,10 @@ export class Horizon {
       const yOuter = street ? yo + 0.14 : yo - 0.1, yInner = street ? yo + 0.14 : yo;
       const sideOk = (key) => (li) => !W.samples[road.i0 + (li % road.n)][key];
       for (const [a, b] of runs(road, sideOk('noL'))) {
-        add(this._strip(road, (s) => s.hw + shW, (s) => s.hw, yOuter, yInner, null, a, b, true), shMat);
+        add(this._strip(road, (s) => s.hw + shW, (s) => s.hw, yOuter, yInner, null, a, b), shMat);
       }
       for (const [a, b] of runs(road, sideOk('noR'))) {
-        add(this._strip(road, (s) => -s.hw, (s) => -s.hw - shW, yInner, yOuter, null, a, b, true), shMat);
+        add(this._strip(road, (s) => -s.hw, (s) => -s.hw - shW, yInner, yOuter, null, a, b), shMat);
       }
     }
     // one draw call per material per 1 km tile instead of one per strip (a road was dozens of
@@ -310,7 +310,7 @@ export class Horizon {
    * per-side height offsets. Loops get the first vertex pair duplicated at the end so
    * the texture coordinate keeps running across the seam instead of snapping back to 0.
    */
-  _strip(road, a, b, ya, yb, uvFn = null, from = 0, to = null, tilt = false) {
+  _strip(road, a, b, ya, yb, uvFn = null, from = 0, to = null) {
     const W = this.world, N = road.n;
     const last = to === null ? (road.closed ? N : N - 1) : to;
     const M = last - from + 1;
@@ -319,8 +319,7 @@ export class Horizon {
       const li = from + m;
       const s = W.samples[road.i0 + (li % N)];
       const A = a(s), B = b(s);
-      // inside a junction a minor road is tilted to lie on the major road's surface
-      const yA = tilt ? W.surfaceAt(s, A) : s.p.y, yB = tilt ? W.surfaceAt(s, B) : s.p.y;
+      const yA = W.surfaceAt(s, A), yB = W.surfaceAt(s, B);      // at a junction a minor road is tilted to lie on the major road's surface
       pos.set([s.p.x + s.n.x * A, yA + ya, s.p.z + s.n.z * A, s.p.x + s.n.x * B, yB + yb, s.p.z + s.n.z * B], m * 6);
       const ua = uvFn ? uvFn(li, 0) : [0, li / 4], ub = uvFn ? uvFn(li, 1) : [1, li / 4];
       uv.set([ua[0], ua[1], ub[0], ub[1]], m * 4);
@@ -595,6 +594,8 @@ export class Horizon {
     // Trees, then bushes and boulders (denser near the roads, where they frame the view)
     const here = new Set();       // every region with a part in this chunk: each plant belongs to the region it stands in
     for (let i = 0; i < 9; i++) here.add(W.regionAt(x0 + (i % 3 - 1) * CHUNK / 2, z0 + (Math.floor(i / 3) - 1) * CHUNK / 2).id);
+    const standing = [];          // what was built here: nothing grows through it
+    for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) for (const p of this.propsByChunk.get(this._chunkKey(cx + dx, cz + dz)) || []) if (p.r > 1.5 && p.kind !== 'bridge') standing.push(p);
     const plants = [];
     for (const region of here) {
       const density = { forest: this.quality === 'high' ? 0.0016 : 0.0011, grass: 0.00028, alpine: 0.0004, coast: 0.0003, desert: 0.00016 }[region] || 0;
@@ -609,6 +610,7 @@ export class Horizon {
           if (x > CITY.x0 - 90 && x < CITY.x1 + 90 && z > CITY.z0 - 90 && z < CITY.z1 + 90) continue;
           const near = W.nearestGlobal(x, z, 1);
           if (near.idx >= 0 && near.dist < W.samples[near.idx].hw + clearance) continue;
+          if (standing.some((p) => Math.hypot(p.x - x, p.z - z) < p.r + clearance * 0.3)) continue;
           const h = W.terrainHeight(x, z);
           if (region === 'alpine' && h > 190) continue;  // above the tree line
           out.push([x, z, scale[0] + rand() * scale[1], rand() * Math.PI * 2, h]);
@@ -876,6 +878,11 @@ export class Horizon {
     const rv = this.world.rivers.at(car.pos.x, car.pos.z), wet = rv && rv.d < 0 ? clamp((rv.y + 0.12 - car.pos.y) / FORD, 0, 1) : 0;
     if (wet > 0.3 && car.wade <= 0.3 && car.speed > 6) { car.plunge = Math.min(1, car.speed / 30); if (car.isPlayer) this.audio.impact(4 * car.plunge, 1500, 0.55); }
     car.wade = wet;
+    // under a bridge: the bank below its end is a wall, and the deck a ceiling
+    const W = this.world, s = W.samples[car.trackIdx], bank = W.abutment(car.pos, car.trackIdx);
+    if (bank) push(bank.x, bank.z, bank.depth);
+    if (car.under && s.br && !W.underBridge(s, car.pos.y)) { car.pos.y = s.p.y - 1.62; car.vy = Math.min(car.vy, 0); }
+    car.under = W.underBridge(s, car.pos.y);
     // buildings in the surrounding chunks (each is a box turned to face its street)
     const ccx = Math.floor(car.pos.x / CHUNK), ccz = Math.floor(car.pos.z / CHUNK);
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {

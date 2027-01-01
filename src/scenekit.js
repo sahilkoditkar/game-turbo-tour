@@ -163,8 +163,8 @@ export function updateChaseCamera(cam, car, dt, tmp) {
   ud.tilt += (tilt - ud.tilt) * (1 - Math.exp(-dt * (car.air ? 1 : 3.5)));
   ud.y += (car.pos.y - ud.y) * ky;
   ud.lookY += (car.pos.y - ud.lookY) * ky;
-  cam.position.set(car.pos.x - fx * dist, ud.y + height - dist * ud.tilt, car.pos.z - fz * dist);
-  if (ud.ground && !onCar) cam.position.y = Math.max(cam.position.y, ud.ground(cam.position.x, cam.position.z) + 1.3);
+  cam.position.set(car.pos.x - fx * dist, ud.y + height + dist * (onCar ? Math.tan(car.pitch || 0) : -ud.tilt), car.pos.z - fz * dist);
+  if (ud.ground) cam.position.y = Math.max(cam.position.y, ud.ground(cam.position.x, cam.position.z) + (onCar ? 0.4 : 1.3));
   if (ud.shake > 0.01) {
     if (cameraPrefs.shake && !calm) {
       const k = onCar ? 0.35 : 1;

@@ -428,7 +428,7 @@ export class Traffic {
   _collideDriver(player, you) {
     for (const c of this.cars) {
       const dx = player.pos.x - c.pos.x, dz = player.pos.z - c.pos.z;
-      if (dx * dx + dz * dz > 6 * 6) continue;
+      if (dx * dx + dz * dz > 6 * 6 || Math.abs(player.pos.y - c.pos.y) > 2.5) continue;      // (or one on a bridge, the other in the river below)
       const P = carBody(player), T = this._body(c);
       const hit = contact(P, T);
       if (hit) {

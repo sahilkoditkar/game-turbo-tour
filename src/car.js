@@ -74,7 +74,7 @@ export class Car {
     this.lift = 0;          // body above its rest height over the ground (m)
     this.vy = 0;
     this.wade = 0;          // standing in a river: 0 dry .. 1 up to the door sills (set by horizon.js)
-    this.groundY = null;    // the ground's height under the car a step ago
+    this.under = false;     // down in a river, below a bridge's deck
     this.pitchRate = this.rollRate = 0;
     this.wheelY = new Float32Array(4);   // ground under the wheels: front left, front right, rear left, rear right
     this.latAccel = 0;      // smoothed lateral acceleration (for body roll)
@@ -118,7 +118,7 @@ export class Car {
     this.pos.set(x, y + 0.12, z);
     this.heading = heading;
     this.pitch = this.roll = this.climb = this.pitchRate = this.rollRate = 0;
-    this.lift = this.vy = this.rough = 0; this.air = false; this.groundY = null;
+    this.lift = this.vy = this.rough = 0; this.air = this.under = false;
     this.vf = this.vr = 0;
     this.yawRate = 0; this.latAccel = 0; this.longAccel = 0;
     this.slide = 0; this.drifting = false; this.spinTime = 0;
@@ -375,8 +375,7 @@ export class Car {
     }
     this.paved = paved; this.climb = climb;
     ground += 0.12;
-    const up = this.groundY === null ? 0 : clamp((ground - this.groundY) / dt, -40, 40);      // how fast the ground rises under the car
-    this.groundY = ground;
+    const up = (climb * this.vf - side * this.vr) / Math.hypot(1, climb * rough);      // how fast the ground rises under the car (from its slope: the height itself can step where two roads meet)
 
     // ---- Height
     const R = RIDE;

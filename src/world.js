@@ -608,9 +608,11 @@ export class World {
         corr[k] = v.y - orig[k]; inZone[k] = 1;
         s.yl = v.yl; s.yr = v.yr; s.jroad = v.major; s.jhint = v.hint;
       }
+    });
+    Z.forEach((z, zi) => {          // (where two junctions overlap, the later one's heights hold)
       const ka = W(z.a), kb = W(z.b);
-      if (ka >= 0 && ka < N && z.ys.has(ka)) edge[zi].a = z.ys.get(ka).y - orig[ka];
-      if (kb >= 0 && kb < N && z.ys.has(kb)) edge[zi].b = z.ys.get(kb).y - orig[kb];
+      if (ka >= 0 && ka < N && z.ys.has(ka)) edge[zi].a = corr[ka];
+      if (kb >= 0 && kb < N && z.ys.has(kb)) edge[zi].b = corr[kb];
     });
     const ramp = edge.map(e => Math.min(240, Math.max(20, Math.ceil((Math.max(Math.abs(e.a || 0), Math.abs(e.b || 0)) * 1.6) / (0.02 * SPACING)))));
     for (let k = 0; k < N; k++) {
@@ -630,6 +632,20 @@ export class World {
       if (den > 0) corr[k] = (num / den) * fmax;
     }
     for (let k = 0; k < N; k++) this.samples[road.i0 + k].p.y = orig[k] + corr[k];
+    // the tilt eases out along the road on either side of a junction
+    Z.forEach((z) => {
+      for (const [end, way] of [[z.a, -1], [z.b, 1]]) {
+        const from = W(end), e = from >= 0 && from < N && inZone[from] ? this.samples[road.i0 + from] : null;
+        if (!e) continue;
+        const l = e.yl - e.p.y, r = e.yr - e.p.y, over = 4 + Math.ceil(Math.max(Math.abs(l), Math.abs(r)) / 0.06);
+        for (let m = 1; m < over; m++) {
+          const k = W(end + way * m);
+          if (k < 0 || k >= N || inZone[k]) break;
+          const s = this.samples[road.i0 + k], f = 0.5 + 0.5 * Math.cos(Math.PI * m / over);
+          s.yl = s.p.y + l * f; s.yr = s.p.y + r * f;
+        }
+      }
+    });
   }
 
   /**
@@ -651,7 +667,7 @@ export class World {
     return { y: s.p.y + (o.p.y - s.p.y) * Math.abs(f), idx: best };
   }
 
-  /** A sample's surface height at lateral offset `lat` (tilted inside junctions). */
+  /** A sample's surface height at lateral offset `lat` (tilted in and around junctions). */
   surfaceAt(s, lat) {
     if (s.yl === undefined) return s.p.y;
     const t = Math.max(-1, Math.min(1, lat / s.hw));
@@ -785,6 +801,19 @@ export class World {
   /** Is something at height y down in the river under this bit of road, rather than on the bridge? */
   underBridge(s, y) { return !!s.br && y < s.p.y - 1.6; }
 
+  /**
+   * The bank under the end of a bridge, where there is no room left between the ground and the deck:
+   * the way back out (along the road, towards the river) and how far into it a car below the deck is, or null.
+   */
+  abutment(pos, idx) {
+    const s = this.samples[idx];
+    if (!this.underBridge(s, pos.y) || Math.abs(this.lateral(pos, idx)) > s.hw + 3 || Math.hypot(pos.x - s.p.x, pos.z - s.p.z) > s.hw + 6) return null;
+    const over = this.groundAt(pos.x, pos.z) - (s.p.y - 1.9);
+    if (over <= 0) return null;
+    const rise = (this.groundAt(pos.x + s.t.x * 2, pos.z + s.t.z * 2) - this.groundAt(pos.x - s.t.x * 2, pos.z - s.t.z * 2)) / 4, way = rise > 0 ? -1 : 1;
+    return { x: s.t.x * way, z: s.t.z * way, depth: Math.min(0.6, over / Math.max(0.3, Math.abs(rise))) };
+  }
+
   /** Is a car here off the road that sample `idx` belongs to: past its edge, or past its end? */
   offRoad(pos, idx) {
     const s = this.samples[idx], dx = pos.x - s.p.x, dz = pos.z - s.p.z;
@@ -807,6 +836,8 @@ export class World {
       const h2 = this.samples[this.roadWrap(road, i1 + 1, true)].p.y, h3 = this.samples[this.roadWrap(road, i1 + 2, true)].p.y;
       const u2 = u * u, u3 = u2 * u;
       roadY = 0.5 * ((2 * h1) + (-h0 + h2) * u + (2 * h0 - 5 * h1 + 4 * h2 - h3) * u2 + (-h0 + 3 * h1 - 3 * h2 + h3) * u3);
+      const a = this.samples[i1], b = this.samples[this.roadWrap(road, i1 + 1, true)];
+      if (a.yl !== undefined || b.yl !== undefined) { const l = this.lateral(pos, idx); roadY += (this.surfaceAt(a, l) - h1) * (1 - u) + (this.surfaceAt(b, l) - h2) * u; }
       // inside a junction the minor road lies on the major road's surface
       if (s.jroad !== undefined) roadY = this.majorSurfaceY(this.roads[s.jroad], s.jhint, pos.x, pos.z).y;
       if (onRoad) return roadY;

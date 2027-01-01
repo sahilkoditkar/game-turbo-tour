@@ -187,6 +187,7 @@ export function applyToCar(car, b, dv, dw) {
 
 /** Collide two physics Cars; returns the crash numbers or null. */
 export function collideCars(a, b) {
+  if (Math.abs(a.pos.y - b.pos.y) > 2.5) return null;       // one on a bridge, the other below it
   const A = carBody(a), B = carBody(b);
   const c = contact(A, B);
   if (!c) return null;

@@ -6,6 +6,9 @@ const { World, FORD, coastDist } = await import('../src/world.js');
 const { REGIONS } = await import('../src/worlddef.js');
 const { Car } = await import('../src/car.js');
 const { getCar, effectiveStats } = await import('../src/data.js');
+const { Horizon } = await import('../src/horizon.js');
+const { Rival, pathAlong } = await import('../src/rival.js');
+const { collideCars } = await import('../src/crash.js');
 
 const W = new World();
 const newCar = (id = 'raiden') => { const c = getCar(id); return new Car({ stats: effectiveStats(c), shape: c.shape, color: 0xffffff, isPlayer: true, quality: 'low' }); };
@@ -102,4 +105,56 @@ test('every river can be driven through, and under its bridges', () => {
 
 test('from the middle of nowhere the nearest road is still found', () => {
   for (const [x, z] of [[-900, 300], [1000, -1000], [300, -2000], [-1200, -400], [1500, 900]]) { const i = W.nearestIndex({ x, z }), p = W.samples[i].p; assert.ok(Math.hypot(p.x - x, p.z - z) < 800, `${Math.hypot(p.x - x, p.z - z).toFixed(0)} m`); }
+});
+
+/** Take a car along the road route from sample a to sample b, as a careful driver would; `each` sees every step. */
+function tour(a, b, each) {
+  const route = W.route(a, b), path = route && pathAlong(W, route);
+  if (!path || path.n < 40) return;
+  const car = newCar(); car.trackIdx = path.idx[0]; car.place(path.x[0], path.z[0], Math.atan2(path.x[1] - path.x[0], path.z[1] - path.z[0]), W.samples[path.idx[0]].p.y);
+  const driver = new Rival({ car, crew: {}, name: '' }); driver.follow(path);
+  for (let k = 0; k < 120 * 40 && (k % 2 || driver.drive(1 / 60, [])); k++) { const was = car.vf; car.update(1 / 120, { track: W, live: true }); each(car, was); }
+}
+test('turning from one road onto another neither throws the car up nor slows it', () => {
+  let changes = 0;
+  for (const i of W.junctions) for (const way of [-70, 70]) {
+    const s = W.samples[i], other = W.nearestGlobal(s.p.x + s.n.x * 60 * Math.sign(way), s.p.z + s.n.z * 60 * Math.sign(way));
+    if (other.idx < 0 || other.dist > 20 || W.samples[other.idx].road === s.road) continue;
+    let road = null;
+    tour(W.roadWrap(W.roadOf(i), i + way, true), other.idx, (car, was) => {
+      if (road !== null && W.samples[car.trackIdx].road !== road) changes++;
+      road = W.samples[car.trackIdx].road;
+      assert.ok(!car.air && car.landed < 2.5, `thrown up at ${car.pos.x.toFixed(0)}, ${car.pos.z.toFixed(0)}`);
+      assert.ok(was < 4 || car.vf > was * 0.9, `slowed at ${car.pos.x.toFixed(0)}, ${car.pos.z.toFixed(0)}`);
+    });
+  }
+  assert.ok(changes > 40, `${changes} turns driven`);
+});
+
+test('the bank under the end of a bridge stops a car; it does not pop up through the deck', () => {
+  const hz = Object.assign(Object.create(Horizon.prototype), { world: W, audio: { impact() {} }, chunks: new Map() });
+  for (const b of W.bridges) for (const way of [-1, 1]) {
+    const m = W.samples[b.mid], car = newCar(); car.trackIdx = b.mid;
+    car.place(m.p.x, m.p.z, Math.atan2(m.t.x * way, m.t.z * way), W.heightAtPos(m.p, b.mid, b.water)); car.vf = 15;
+    for (let k = 0; k < 120 * 8; k++) {
+      const s = W.samples[car.trackIdx], e = Math.atan2(s.t.x * way, s.t.z * way) - car.heading, y = car.pos.y, v = car.vf;
+      Object.assign(car.input, { throttle: 1, brake: 0, steer: Math.max(-1, Math.min(1, -Math.atan2(Math.sin(e), Math.cos(e)) * 2.5)) });
+      car.update(1 / 120, { track: W, live: true }); hz._collideWorld(car);
+      assert.ok(car.pos.y - y < 0.5 + Math.abs(v) / 120, `up ${(car.pos.y - y).toFixed(1)} m at once under ${b.road.id}`);
+    }
+  }
+});
+
+test('a car on a bridge and one in the river below it do not touch', () => {
+  const b = W.bridges.reduce((a, c) => (W.samples[c.mid].p.y - c.water > W.samples[a.mid].p.y - a.water ? c : a)), s = W.samples[b.mid], up = newCar(), down = newCar();
+  up.place(s.p.x, s.p.z, 0, s.p.y); down.place(s.p.x, s.p.z, 0, b.water);
+  assert.equal(collideCars(up, down), null);
+  down.pos.y = up.pos.y; down.pos.x += 1; assert.ok(collideCars(up, down) !== null || Math.abs(up.pos.x - down.pos.x) > 1);
+});
+
+test('no road has a step in it, in the middle or at its edges', () => {
+  for (const r of W.roads) for (let i = r.i0; i < r.i1; i++) for (const side of [-1, 0, 1]) {
+    const a = W.samples[i], b = W.samples[i + 1], up = Math.abs(W.surfaceAt(b, side * b.hw) - W.surfaceAt(a, side * a.hw));
+    assert.ok(up < 0.5, `${up.toFixed(2)} m in 2 m on ${r.id} at ${a.p.x.toFixed(0)}, ${a.p.z.toFixed(0)}`);
+  }
 });
