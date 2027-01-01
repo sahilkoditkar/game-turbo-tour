@@ -222,7 +222,8 @@ src/streetlife.js     duels, cash drops, runners, hunting packs and boss races
 src/rival.js          how a crew car drives             src/flags.js      crew colours by the road
 src/scenery.js        a circuit's surroundings: land, trees, towers, grandstand, sponsor boards
 src/look.js           tone curve, haze and sun direction shared by every scene
-src/sky.js            painted sky with clouds, mountains and skylines on the horizon
+src/sky.js            the painted sky, mountains and skylines on the horizon
+src/clouds.js         clouds as lit 3D volumes, drawn into that sky while a scene loads
 src/ground.js         the look of grass, sand, rock, snow, paving, asphalt and its lines, curbs, barriers
 src/water.js          the sea and the rivers: waves, foam, depth
 src/nature.js         trees, bushes, rocks and grass, swaying in the wind

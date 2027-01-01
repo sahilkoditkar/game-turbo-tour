@@ -1,11 +1,12 @@
-// Sky and horizon. The sky (colours, clouds, stars) is painted once per scene into a texture
-// that wraps round the camera, so many-layered clouds cost one texture read a pixel while you
-// drive. Mountains on the horizon are a real, lit landscape in a ring around the camera, also
+// Sky and horizon. The sky (colours, stars, and the clouds of clouds.js) is painted once per
+// scene into a texture that wraps round the camera, so it costs one texture read a pixel while
+// you drive. Mountains on the horizon are a real, lit landscape in a ring around the camera, also
 // drawn once a frame behind everything. The horizon colour is the fog colour, so distant
 // ground melts into the sky. Both follow the camera and work with split-screen views.
 import * as THREE from 'three';
 import { groundDetail } from './textures.js';
 import { sunDirection } from './look.js';
+import { CLOUDS, cloudMaps, paint } from './clouds.js';
 
 function mulberry32(a) {
   return function () {
@@ -26,29 +27,11 @@ const MAP = /* glsl */`
 const PAINT_FRAG = /* glsl */`
   precision highp float;
   uniform vec3 uTop, uHorizon, uGlow, uSunColor, uSunDir, uCloud, uCloudShade;
-  uniform float uGlowAmt, uStars, uCover, uSeed;
+  uniform float uGlowAmt, uStars, uCover;
   varying vec2 vUv;
   ${MAP}
   float h31(vec3 p) { p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y) * p.z); }
-  float vn(vec3 p) {
-    vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(h31(i), h31(i + vec3(1,0,0)), f.x), mix(h31(i + vec3(0,1,0)), h31(i + vec3(1,1,0)), f.x), f.y),
-               mix(mix(h31(i + vec3(0,0,1)), h31(i + vec3(1,0,1)), f.x), mix(h31(i + vec3(0,1,1)), h31(i + vec3(1,1,1)), f.x), f.y), f.z);
-  }
-  float fbm(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { s += a * vn(p); p = p * 2.03 + 11.7; a *= 0.5; } return s; }
-  // round, cauliflower-like lumps
-  float puffy(vec3 p) { float s = 0.0, a = 0.5; for (int i = 0; i < 6; i++) { s += a * (1.0 - abs(vn(p) * 2.0 - 1.0)); p = p * 2.13 + 5.3; a *= 0.5; } return s; }
-  // heaps of cloud standing on flat bases, one row per layer k: x = thickness, 0 = clear sky
-  float heap(vec3 d, float e, float k) {
-    float base = 0.05 + k * 0.075, size = 0.6 + k * 0.45;
-    vec3 q = vec3(d.x, 0.0, d.z) * (5.4 / size) + k * 19.1 + uSeed;
-    float mass = smoothstep(0.62 - uCover * 0.36, 0.86 - uCover * 0.3, fbm(q * 0.62));
-    float top = base + mass * (0.075 + k * 0.05) * (0.55 + 0.9 * vn(q * 2.3 + 7.0));
-    float t = (e - base) / max(top - base, 0.004);
-    vec3 r = vec3(d.x, e * 1.5, d.z) * (13.0 / size) + k * 7.7 + uSeed;
-    float body = puffy(r) - 0.36 - max(t - 0.25, 0.0) * 0.5;
-    return mass * smoothstep(0.0, 0.16, body) * smoothstep(-0.004, 0.006 + k * 0.004, e - base - (vn(q * 9.0) - 0.5) * 0.006) * (1.0 - smoothstep(0.75, 1.15, t));
-  }
+  ${CLOUDS}
   void main() {
     vec3 d = uvToDir(vUv);
     float h = max(d.y, 0.0), e = asin(clamp(d.y, -1.0, 1.0));
@@ -64,33 +47,10 @@ const PAINT_FRAG = /* glsl */`
       vec3 g = floor(d * 190.0); float r = h31(g + 3.0);
       c += vec3(0.8, 0.88, 1.0) * step(0.9965, r) * smoothstep(0.62, 0.1, length(fract(d * 190.0) - 0.5)) * uStars * smoothstep(0.04, 0.3, h) * (0.5 + 2.0 * h31(g + 9.0));
     }
-    if (uCover > 0.0 && d.y > 0.0) {
-      // high, thin streaks
-      float t = 1.0 / (h + 0.16);
-      vec3 p = vec3(d.x * t, 0.0, d.z * t);
-      float ci = fbm(vec3(p.x * 0.55 + p.z * 0.2, 0.0, p.z * 2.1 - p.x * 0.6) + uSeed + fbm(p * 1.1) * 1.4);
-      ci = smoothstep(0.5, 0.86, ci) * 0.55 * smoothstep(0.05, 0.3, h);
-      c = mix(c, mix(uCloud, uSunColor * 1.15, 0.3 * pow(sd, 4.0)), ci);
-      // heaped clouds, far rows first: lit from the sun's side, grey below, bright rims near the sun
-      vec3 sunUp = normalize(vec3(uSunDir.x, 0.0, uSunDir.z));
-      for (int i = 0; i < 4; i++) {
-        float k = float(i);
-        if (e < 0.03 + k * 0.07 || e > 0.42 + k * 0.17) continue;
-        float n = heap(d, e, k);
-        if (n < 0.004) continue;
-        vec3 toSun = normalize(uSunDir - d * dot(uSunDir, d));
-        float s = 0.0;
-        for (int j = 1; j <= 3; j++) { vec3 dd = normalize(d + toSun * (0.011 * float(j) * (1.0 + k * 0.4))); s += heap(dd, asin(dd.y), k); }
-        float up = clamp((e - (0.05 + k * 0.075)) / (0.055 + k * 0.03), 0.0, 1.0);
-        float lit = exp(-s * 0.95) * 0.62 + up * 0.5;
-        vec3 cc = mix(uCloudShade, uCloud, clamp(lit, 0.0, 1.0));
-        cc += uSunColor * pow(sd, 14.0) * (1.0 - n) * 0.9;                          // light through thin edges
-        cc = mix(cc, uHorizon, (0.62 - k * 0.15) * exp(-max(e - 0.03, 0.0) * 5.0));    // far rows sit in the haze
-        c = mix(c, cc, clamp(n * 1.5, 0.0, 1.0) * 0.97);
-      }
-    }
+    vec4 cl = clouds(d, c);
+    c = c * cl.a + cl.rgb;
     c = mix(c, uHorizon, 1.0 - smoothstep(-0.004, 0.034, d.y));
-    gl_FragColor = vec4(c, 1.0);
+    gl_FragColor = vec4(c, cl.a);      // a: how clear the view is, for the sun's disc
   }`;
 
 const SKY_VERT = /* glsl */`
@@ -108,9 +68,9 @@ const SKY_FRAG = /* glsl */`
   ${MAP}
   void main() {
     vec3 d = normalize(vDir);
-    vec3 c = texture2D(uSky, dirToUv(d)).rgb;
+    vec4 sky = texture2D(uSky, dirToUv(d)); vec3 c = sky.rgb;
     float sd = dot(d, uSunDir);
-    if (uSunSize > 0.0) c += uSunColor * smoothstep(uSunSize - 0.00012, uSunSize + 0.00016, sd) * uSunGlare;
+    if (uSunSize > 0.0) c += uSunColor * smoothstep(uSunSize - 0.00012, uSunSize + 0.00016, sd) * uSunGlare * sky.a;
     c += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5) / 255.0;   // no banding
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
@@ -118,26 +78,21 @@ const SKY_FRAG = /* glsl */`
   }`;
 
 const SIZE = { high: [4096, 1024], medium: [2048, 640], low: [1024, 384] };
+const STEPS = { high: 110, medium: 80, low: 56 };      // most steps along a line of sight through the clouds
 
 /** Paint the sky for a theme. Returns a render target. */
 function paintSky(renderer, th, seed, quality) {
   const [w, h] = SIZE[quality] || SIZE.high;
   const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, generateMipmaps: false });
   const C = (v) => ({ value: new THREE.Color(v) });
-  const mat = new THREE.ShaderMaterial({
-    vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader: PAINT_FRAG, depthTest: false, depthWrite: false,
-    uniforms: {
-      uTop: C(th.skyTop ?? th.sky), uHorizon: C(th.fog), uGlow: C(th.skyGlow ?? th.fog), uGlowAmt: { value: th.skyGlowAmt ?? 0 },
-      uSunColor: C(th.sunColor ?? 0xffedc8), uSunDir: { value: sunDirection(th) }, uCover: { value: th.clouds ?? 0 }, uSeed: { value: (seed % 97) * 1.37 },
-      uCloud: C(th.cloudColor ?? 0xffffff), uCloudShade: C(th.cloudShade ?? 0x8fa3bd), uStars: { value: th.night ? 1 : 0 },
-    },
-  });
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat); quad.frustumCulled = false;
-  const prev = renderer.getRenderTarget(), scissor = renderer.getScissorTest();
-  renderer.setScissorTest(false);
-  renderer.setRenderTarget(rt); renderer.render(quad, new THREE.Camera()); renderer.setRenderTarget(prev);
-  renderer.setScissorTest(scissor);
-  quad.geometry.dispose(); mat.dispose();
+  const uniforms = {
+    uTop: C(th.skyTop ?? th.sky), uHorizon: C(th.fog), uGlow: C(th.skyGlow ?? th.fog), uGlowAmt: { value: th.skyGlowAmt ?? 0 },
+    uSunColor: C(th.sunColor ?? 0xffedc8), uSunDir: { value: sunDirection(th) }, uCover: { value: th.clouds ?? 0 }, uSeed: { value: (seed % 97) * 1.37 },
+    uCloud: C(th.cloudColor ?? 0xffffff), uCloudShade: C(th.cloudShade ?? 0x8fa3bd), uStars: { value: th.night ? 1 : 0 },
+  };
+  const maps = cloudMaps(renderer, uniforms);
+  paint(renderer, PAINT_FRAG, { ...uniforms, ...maps.uniforms }, rt, { defines: { STEPS: STEPS[quality] || STEPS.high } });
+  maps.free();
   rt.texture.userData.renderTarget = rt;   // disposeScene() frees the target with the texture
   return rt.texture;
 }
