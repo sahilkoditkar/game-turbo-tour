@@ -127,7 +127,6 @@ export class Car {
   }
 
   get speed() { return Math.abs(this.vf); }
-  get forward() { return new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading)); }
 
   /** Advance physics by dt seconds. `env` = { track, live } */
   update(dt, env) {
@@ -352,7 +351,7 @@ export class Car {
     this.longAccel += (clamp(lo, -30, 30) - this.longAccel) * Math.min(1, dt * 5);
 
     this.wheelSpin += (this.vf / WHEEL_R) * dt;
-    this.updateMesh(dt);
+    this.updateMesh();
   }
 
   /**
@@ -443,7 +442,7 @@ export class Car {
     this.hanging = loose;
   }
 
-  updateMesh(dt = 0.016) {
+  updateMesh() {
     this.mesh.position.copy(this.pos);
     this.mesh.rotation.set(this.pitch, this.heading, this.roll, 'YXZ');
     this._hangWheels();

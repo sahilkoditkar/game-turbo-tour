@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { groundDetail } from './textures.js';
 
 /** Metres per window bay and per floor. */
-export const BAY = { office: [4, 3.6], shop: [5, 3.8], shed: [6, 4.4] };
+const BAY = { office: [4, 3.6], shop: [5, 3.8], shed: [6, 4.4] };
 const WALLS = {
   office: [0xb4b7ba, 0xa9a090, 0x8d99a6, 0xc9c2b4], shop: [0xa86a50, 0xc7b18c, 0x9b8a7c, 0xd6cfc0], shed: [0x9fabb3, 0x7f9486, 0xb39a76, 0xa7aeb8],
   night: [0x20242f, 0x2a2733, 0x1b2330, 0x302b30],

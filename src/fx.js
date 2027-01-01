@@ -75,7 +75,7 @@ function makePuffTexture() {
  * How hard a car's tyres are sliding, 0..1. Rear axle lets go in a drift; the
  * handbrake locks the rears on a straight too.
  */
-export function slideIntensity(car) {
+function slideIntensity(car) {
   const v = car.speed;
   if (v < 3) return 0;
   let k = car.slide * clamp((Math.abs(car.vr) - 1.5) / 6, 0, 1);

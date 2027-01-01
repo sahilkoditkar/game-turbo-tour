@@ -304,7 +304,7 @@ export class StreetLife {
       for (let i = 0; i < this.rivals.length; i++) {
         const a = this.rivals[i].car;
         if (collideCars(hz.car, a)) this.rivals[i].hit = 0.4;
-        if (this.rivals[i].parked) { a.vf = a.vr = a.yawRate = 0; a.vel.set(0, 0, 0); a.updateMesh(sdt); continue; }
+        if (this.rivals[i].parked) { a.vf = a.vr = a.yawRate = 0; a.vel.set(0, 0, 0); a.updateMesh(); continue; }
         for (let j = i + 1; j < this.rivals.length; j++) collideCars(a, this.rivals[j].car);
       }
     }

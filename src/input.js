@@ -85,7 +85,6 @@ export function getControl(id) {
   if (m) return { id, name: `Gamepad ${+m[1] + 1}`, scheme: 'none', pad: +m[1], keys: 'Stick · RT/LT · B' };
   return BASE_CONTROLS.find(c => c.id === id) || BASE_CONTROLS[0];
 }
-export function padConnected(i) { return connectedPads().some(p => p.index === i); }
 
 export class Input {
   constructor() {
@@ -105,8 +104,8 @@ export class Input {
     window.addEventListener('blur', () => this.keys.clear());
     this.padPressed = new Map();
     const announce = () => window.dispatchEvent(new CustomEvent('controls-changed', { detail: connectedPads() }));
-    window.addEventListener('gamepadconnected', (e) => { announce(); });
-    window.addEventListener('gamepaddisconnected', (e) => { announce(); });
+    window.addEventListener('gamepadconnected', announce);
+    window.addEventListener('gamepaddisconnected', announce);
     // Some browsers only surface a pad after its first button press; poll lightly as a fallback.
     this._padSig = '';
     setInterval(() => {

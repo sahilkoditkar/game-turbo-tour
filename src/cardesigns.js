@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { detail } from './carkit.js';
 import { addWheel } from './wheels.js';
-import { Shell, line, bodySkin, cabinSkin, panel, strip, band, Mesher, floorPan, blade, sidePlate, rounded, oval, grow } from './coachwork.js';
+import { Shell, line, bodySkin, cabinSkin, panel, strip, band, Mesher, floorPan, blade, sidePlate, rounded, oval } from './coachwork.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const sym = (f) => { f(1); f(-1); };

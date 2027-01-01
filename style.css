@@ -67,8 +67,7 @@ button .hint { color: var(--muted); font-weight: 400; font-size: 13px; }
 .row.between { justify-content: space-between; }
 .row.end { justify-content: flex-end; }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-.grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-@media (max-width: 720px) { .grid-2, .grid-3 { grid-template-columns: 1fr; } .panel { padding: 20px; } .panel h1 { font-size: 30px; } }
+@media (max-width: 720px) { .grid-2 { grid-template-columns: 1fr; } .panel { padding: 20px; } .panel h1 { font-size: 30px; } }
 
 .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .field label, .field .label { font-size: 14px; font-weight: 600; color: #c6ccd8; }
@@ -124,9 +123,7 @@ kbd { font-family: ui-monospace, Menlo, monospace; background: rgba(255,255,255,
 #hud-divider.horizontal { left: 0; right: 0; top: calc(50% - 2px); height: 4px; }
 
 .hud .top-left { position: absolute; top: 16px; left: 16px; display: flex; flex-direction: column; gap: 6px; }
-.hud .top-right { position: absolute; top: 16px; right: 16px; text-align: right; }
 .hud .bottom-right { position: absolute; bottom: 20px; right: 20px; text-align: right; }
-.hud .bottom-left { position: absolute; bottom: 20px; left: 20px; }
 .hud .pos { font-size: 56px; font-weight: 900; font-style: italic; line-height: 1; text-shadow: 0 4px 16px rgba(0,0,0,.6); }
 .hud .pos .of { font-size: 18px; font-weight: 600; font-style: normal; color: rgba(255,255,255,.7); margin-left: 8px; vertical-align: baseline; }
 .hud .lap { font-size: 18px; font-weight: 700; text-shadow: var(--on-sky); }
@@ -499,8 +496,6 @@ button.roam { border-color: rgba(255,210,63,.35); }
 .hz-stats div { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px solid var(--panel-border); font-size: 14px; }
 .hz-stats div:last-child { border-bottom: none; }
 .hz-stats b .meta { font-weight: 400; }
-.hz-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
-.hz-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
 @media (max-width: 720px) { .hz-region { font-size: 22px; } .hz-hint { display: none; } }
 
 /* ---------- Free Roam full-screen map ---------- */

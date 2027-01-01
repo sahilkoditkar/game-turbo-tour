@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { addGloss, foldKey, surfaceMaterial, surfaceArrays, writeSurface, setSurfaceAttributes } from './surface.js';
 
-export const PIVOT = 0.36; // body roll/pitch pivot height (the old WHEEL_R)
+const PIVOT = 0.36; // body roll/pitch pivot height (the old WHEEL_R)
 
 /** Mesh density multiplier: 1 for high quality, lower for the 'low' graphics setting. */
 export const detail = { f: 1 };

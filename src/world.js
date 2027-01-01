@@ -303,7 +303,7 @@ export class World {
     const sampled = ROADS.map(def => ({ def: widened(def), pts: sampleSpline(def.points, SPACING * 2, !def.closed, def.straight) }));
     const SNAP = 230, EDGE = WORLD_HALF - 120;
     const RANK = { highway: 4, road: 3, street: 2, lane: 1, dirt: 0 };
-    return sampled.map(({ def, pts }, ri) => {
+    return sampled.map(({ def }, ri) => {
       if (def.closed) return def;
       const points = def.points.map(p => [p[0], p[1]]);
       for (const end of [0, points.length - 1]) {
@@ -601,7 +601,7 @@ export class World {
     const orig = new Float32Array(N);
     for (let k = 0; k < N; k++) orig[k] = this.samples[road.i0 + k].p.y;
     const corr = new Float32Array(N), inZone = new Uint8Array(N);
-    const edge = Z.map(z => ({ a: null, b: null }));
+    const edge = Z.map(() => ({ a: null, b: null }));
     Z.forEach((z, zi) => {
       for (const [k, v] of z.ys) {
         const s = this.samples[road.i0 + k];
@@ -1313,7 +1313,7 @@ Object.assign(World.prototype, {
           const x = s.p.x + s.n.x * side * (s.hw + 6), z = s.p.z + s.n.z * side * (s.hw + 6);
           if (!free(x, z, 2.8, 0.2, 10)) continue;
           const face = Math.atan2(-dir * s.t.x, -dir * s.t.z);   // board faces the oncoming driver
-          const p = add('sign', x, z, face, { text: other.name, left, right, kindOf: other.kind });
+          const p = add('sign', x, z, face, { text: other.name, left, right });
           p.colliders.push(...[-2.1, 2.1].map(l => ({ x: x + Math.cos(face) * l, z: z - Math.sin(face) * l, hw: 0.2, hd: 0.2, r: 0.3, rot: face })));
           this.signs.push(p);
         }

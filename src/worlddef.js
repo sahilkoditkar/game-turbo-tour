@@ -7,7 +7,7 @@
 // the item snaps to on its road (sturdier when a road's shape changes).
 
 export const WORLD_HALF = 3000;   // half-size of the square the island sits in
-export const SEA_Z = 2600;        // the south coast (the island's other coasts: see COAST)
+const SEA_Z = 2600;        // the south coast (the island's other coasts: see COAST)
 export const SEA_LEVEL = -7;
 
 /**

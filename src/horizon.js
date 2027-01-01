@@ -8,7 +8,7 @@ import { disposeCarMesh, warmModels } from './carmodels.js';
 import { DriftFx } from './fx.js';
 import { buildSun, aimSun, buildEnvironment, disposeEnvironment, disposeScene, releaseShadowTextures, updateChaseCamera, snapChaseCamera } from './scenekit.js';
 import { buildSky, buildBackdrop } from './sky.js';
-import { addGroundAttributes, groundMaterial, roadMaterial, blockMaterial, addDetail } from './ground.js';
+import { addGroundAttributes, groundMaterial, roadMaterial, addDetail } from './ground.js';
 import { facadeMaterial, facadeUV } from './facade.js';
 import { drawViews, compile, drawn } from './post.js';
 import { warmTextures } from './textures.js';
@@ -26,7 +26,7 @@ import { getCar, getSeries, PLAYER_COLORS } from './data.js';
 import { getTrack } from './tracks.js';
 import { playerStats, seriesState, seriesLock, paintOf } from './career.js';
 import { getControl } from './input.js';
-import { WORLD_HALF, SEA_Z, SEA_LEVEL, CITY, CITY_OUTSKIRTS, BOARD_XP, REGIONS, levelForXp } from './worlddef.js';
+import { WORLD_HALF, SEA_LEVEL, CITY, CITY_OUTSKIRTS, BOARD_XP, REGIONS, levelForXp } from './worlddef.js';
 import { crashShake } from './crash.js';
 import { Turf, CREWS, REGION_IDS, crewOf } from './takeover.js';
 import { StreetLife } from './streetlife.js';
@@ -302,7 +302,6 @@ export class Horizon {
     for (const m of mergeByTile(pieces, 1000)) { m.receiveShadow = true; g.add(m); }
     // and then into the world's batches: one draw call per road material for the whole island
     this.batcher.absorb(g, () => true);
-    this.roadGroup = g;
     this.scene.add(g);
   }
 
