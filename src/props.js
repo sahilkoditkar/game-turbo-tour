@@ -13,7 +13,7 @@ const HUT_COLORS = [0xff6f61, 0x4ecdc4, 0xffd93d, 0x6c5ce7, 0xff9ff3, 0x48dbfb];
 /** Map colours (roof seen from above) for the props that show on the map and radar. */
 export const PROP_MAP_COLORS = {
   house: (p) => '#' + HOUSE_ROOFS[p.variant].toString(16).padStart(6, '0'), barn: () => '#a8322a', silo: () => '#b9c2cc',
-  cabin: () => '#3a2a1e', shack: () => '#c99a6a', watertower: () => '#9aa4ad', lodge: () => '#2b2b30',
+  cabin: () => '#3a2a1e', shack: () => '#c99a6a', watertower: () => '#9aa4ad', lodge: () => '#8d97a3',
   lighthouse: () => '#f3f1ea',
   hut: (p) => '#' + HUT_COLORS[p.variant].toString(16).padStart(6, '0'), lifeguard: () => '#d83a2e', gas: () => '#e8e8ea', hq: () => '#ff7a3d', dealer: () => '#7dd3fc', tuning: () => '#f97316',
 };
@@ -26,7 +26,7 @@ export class PropKit {
     this.m = {
       walls: HOUSE_WALLS.map(c => mat(c)), roofs: HOUSE_ROOFS.map(c => mat(c)), huts: HUT_COLORS.map(c => mat(c)),
       door: mat(0x3a2a20), glass: mat(0x8fb8d8, { roughness: 0.2, metalness: 0.4 }), white: mat(0xf4f4f4), red: mat(0xa8322a),
-      darkRed: mat(0x6e1f1a), wood: mat(0x6b4a2f), darkWood: mat(0x4a3426), slate: mat(0x2b2b30), adobe: mat(0xc99a6a),
+      darkRed: mat(0x6e1f1a), wood: mat(0x6b4a2f), darkWood: mat(0x4a3426), slate: mat(0x2b2b30), snow: mat(0xeaf0f7), adobe: mat(0xc99a6a),
       adobeTop: mat(0xb3875a), metal: mat(0x9aa4ad, { metalness: 0.5, roughness: 0.45 }), concrete: mat(0xb9c2cc),
       pole: mat(0x6a5038), straw: mat(0xd9b65c), rock: mat(0x8a8d92, { flatShading: true }), redRock: mat(0xa8664a, { flatShading: true }),
       post: mat(0x8a8f99, { metalness: 0.5, roughness: 0.4 }), canopy: mat(0xf2f2f2), signGreen: mat(0x0f6b3a), panelBack: mat(0x2a2d33),
@@ -174,6 +174,7 @@ export class PropKit {
     this._box(o, M.concrete, p.w + 0.6, 0.8, p.d + 0.6, 0, 0, 0);
     this._box(o, M.darkWood, p.w, p.h, p.d, 0, 0.8, 0);
     this._roof(o, M.slate, p.w * 1.2, p.h * 1.1, p.d * 1.15, 0.8 + p.h);
+    this._roof(o, M.snow, p.w * 1.18, p.h * 1.1, p.d * 1.13, 1.1 + p.h);      // lodges stand in Frostpeak: a thick layer of snow on the roof
     for (const z of [-p.d * 0.3, 0, p.d * 0.3]) this._box(o, M.glass, 0.12, 1.4, 1.6, p.w / 2 + 0.04, 2.2, z);
     this._box(o, M.concrete, 1.1, 3, 1.1, -p.w * 0.3, 0.8 + p.h, 0);
     return o;

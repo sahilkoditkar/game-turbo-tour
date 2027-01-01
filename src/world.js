@@ -35,6 +35,11 @@ export function fbm(x, z, s, oct = 3, seed = 0) {
   for (let i = 0; i < oct; i++) { sum += amp * vnoise(x * f + seed * 17.3, z * f - seed * 9.1); norm += amp; amp *= 0.5; f *= 2.05; }
   return sum / norm;
 }
+/** Metres between the vertices of the terrain mesh. */
+export const TERRAIN_CELL = 10;
+export const FORD = 0.58;            // how deep a car stands in a river (m): up to its door sills, however deep the bed looks
+const FAR_RINGS = 20;         // 40 m cells to search for the nearest road: no land is further from one
+
 export function smoothstep(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 
 // ------------------------------------------------------------------ Coastline
@@ -135,6 +140,7 @@ export class World {
     this._placeItems();
     yield 'Planting villages and farms';
     this._placeProps();
+    this.vertices = null;      // the ground has settled: forget heights asked for along the way
   }
 
   /** The same world, built with `tick(label, fraction)` awaited between steps. */
@@ -147,8 +153,11 @@ export class World {
   }
 
   // ------------------------------------------------------------ Regions & terrain
-  /** Blend weights of each region at a point; they sum to 1. */
-  regionWeights(x, z) {
+  /**
+   * How much each region shapes the land at a point (they sum to 1): circles with wide, soft
+   * edges, and plain country in every gap between them. Only for heights: see regionWeights.
+   */
+  landWeights(x, z) {
     const w = {};
     let sum = 0;
     for (const r of REGIONS) {
@@ -165,6 +174,30 @@ export class World {
     return w;
   }
 
+  /**
+   * Which region a point belongs to, as shares that sum to 1: its ground, plants, name and map
+   * colour. Each region is one piece. Meadowvale is the middle of the island only: the gaps
+   * further out go to a neighbour (north: whichever of Frostpeak, Pinewood and Red Mesa is
+   * nearest; east: Red Mesa, and by Turbo City Azure Shore). Where two meet, one takes over
+   * from the other within about 200 m, so a border is easy to see.
+   */
+  regionWeights(x, z) {
+    const w = this.landWeights(x, z);
+    if (w.grass > 0.001 && (z < -900 || x > 1700)) {
+      const wob = 130 * fbm(x, z, 520, 2, 15);
+      const north = smoothstep(-1150, -1550, z + wob), east = smoothstep(1950, 2350, x + wob) * (1 - north), shore = smoothstep(850, 1250, z + wob);
+      let sum = 0; const near = {};
+      for (const r of REGIONS) if (r.r && r.id !== 'city') sum += near[r.id] = Math.exp(-(Math.hypot(x - r.cx, z - r.cz) - r.r) / 90);
+      for (const k in near) w[k] += w.grass * north * near[k] / sum;
+      w.desert += w.grass * east * (1 - shore); w.coast += w.grass * east * shore;
+      w.grass *= 1 - north - east;
+    }
+    let sum = 0;
+    for (const k in w) sum += w[k] = w[k] * w[k] * w[k];
+    for (const k in w) w[k] /= sum;
+    return w;
+  }
+
   /** Dominant region at a point. */
   regionAt(x, z) {
     const w = this.regionWeights(x, z);
@@ -175,7 +208,7 @@ export class World {
 
   /** Natural ground height before roads are cut in. */
   baseHeight(x, z) {
-    const w = this.regionWeights(x, z);
+    const w = this.landWeights(x, z);
     let h = 0;
     if (w.grass > 0.001) h += w.grass * (11 * fbm(x, z, 720, 3, 1) + 3 * fbm(x, z, 150, 2, 2));
     if (w.forest > 0.001) h += w.forest * (14 + 34 * fbm(x, z, 640, 3, 3) + 6 * fbm(x, z, 140, 2, 4));
@@ -222,6 +255,26 @@ export class World {
     // a levelled pad beside a road must never lift the ground over the road or its verge
     if (near.dist <= s.hw + 4) h = Math.min(h, ry - 0.12);
     return h;
+  }
+
+  /**
+   * Height of the ground as it is drawn: the terrain mesh has a vertex every TERRAIN_CELL metres
+   * and flat triangles between them, which on a hillside is up to metres away from terrainHeight.
+   * Cars stand on this. Vertex heights are kept in a table that covers 640 m around the last places asked for.
+   */
+  groundAt(x, z) {
+    const gx = x / TERRAIN_CELL, gz = z / TERRAIN_CELL, i = Math.floor(gx), j = Math.floor(gz), u = gx - i, v = gz - j;
+    const b = this._vertexHeight(i, j + 1), d = this._vertexHeight(i + 1, j);
+    if (u + v < 1) { const a = this._vertexHeight(i, j); return a + u * (d - a) + v * (b - a); }
+    const c = this._vertexHeight(i + 1, j + 1);
+    return c + (1 - u) * (b - c) + (1 - v) * (d - c);
+  }
+
+  _vertexHeight(i, j) {
+    const T = this.vertices || (this.vertices = { key: new Int32Array(4096).fill(-1), h: new Float32Array(4096) });
+    const at = ((i & 63) << 6) | (j & 63), key = (i + 2048) * 4096 + j + 2048;
+    if (T.key[at] !== key) { T.key[at] = key; T.h[at] = this.terrainHeight(i * TERRAIN_CELL, j * TERRAIN_CELL); }
+    return T.h[at];
   }
 
   /** Level ground under buildings with a forecourt (the Home Garage): flat inside, blended out over 30 m. */
@@ -700,7 +753,8 @@ export class World {
         if (Math.abs(this.lateral(pos, best)) <= hw + 1.5 && bd < (hw + 4) * (hw + 4)) return best;
       }
     }
-    const r = this.nearestGlobal(pos.x, pos.z, 3);
+    let r = this.nearestGlobal(pos.x, pos.z, 3);
+    if (r.idx < 0) r = this.nearestGlobal(pos.x, pos.z, FAR_RINGS);     // out in the wilds
     if (r.idx >= 0) return r.idx;
     return hint === null || hint === undefined ? 0 : hint;
   }
@@ -722,15 +776,24 @@ export class World {
 
   progressAt(pos, idx) { return idx + Math.max(-0.5, Math.min(0.5, this._param(pos, idx))); }
 
-  /** Road height between samples (Catmull-Rom), or terrain height once off the road. */
-  heightAtPos(pos, idx) {
+  /** Is something at height y down in the river under this bit of road, rather than on the bridge? */
+  underBridge(s, y) { return !!s.br && y < s.p.y - 1.6; }
+
+  /** Is a car here off the road that sample `idx` belongs to: past its edge, or past its end? */
+  offRoad(pos, idx) {
+    const s = this.samples[idx], dx = pos.x - s.p.x, dz = pos.z - s.p.z;
+    return this.underBridge(s, pos.y) || Math.abs(dx * s.n.x + dz * s.n.z) > s.hw + 0.6 || dx * dx + dz * dz > (s.hw + 6) * (s.hw + 6);
+  }
+
+  /** Road height between samples (Catmull-Rom), or the ground as drawn once off the road. Cars stand 0.12 m above this (the road's surface is drawn there); in grass their wheels sink in 3 cm. `y`: how high the car is now, to tell a bridge from the river below it. */
+  heightAtPos(pos, idx, y = Infinity) {
     const s = this.samples[idx];
     const lat = Math.abs(this.lateral(pos, idx));
     const road = this.roads[s.road];
     const dist = Math.hypot(pos.x - s.p.x, pos.z - s.p.z);
-    const onRoad = lat <= s.hw + 1.2 && dist < s.hw + 6;
+    const near = dist < s.hw + 6 && !this.underBridge(s, y), onRoad = lat <= s.hw + 1.2 && near;
     let roadY;
-    if (onRoad || lat < s.hw + 3) {
+    if (near && lat < s.hw + 3) {
       let f = Math.max(-1, Math.min(1, this._param(pos, idx)));
       let i1 = idx, u = f;
       if (f < 0) { i1 = this.roadWrap(road, idx - 1, true); u = f + 1; }
@@ -742,7 +805,9 @@ export class World {
       if (s.jroad !== undefined) roadY = this.majorSurfaceY(this.roads[s.jroad], s.jhint, pos.x, pos.z).y;
       if (onRoad) return roadY;
     }
-    const ground = this.terrainHeight(pos.x, pos.z) + 0.06;
+    let ground = this.groundAt(pos.x, pos.z) - 0.15;
+    const rv = this.rivers.at(pos.x, pos.z);
+    if (rv && rv.d < 1) ground = Math.max(ground, rv.y - FORD);     // every river can be driven through
     if (roadY === undefined) return ground;
     const k = smoothstep(s.hw + 1.2, s.hw + 3, lat);
     return roadY * (1 - k) + ground * k;
@@ -761,7 +826,7 @@ export class World {
     }
     // off-road: finite difference of the terrain along the road tangent
     const d = 3;
-    const a = this.terrainHeight(pos.x - s.t.x * d, pos.z - s.t.z * d), b = this.terrainHeight(pos.x + s.t.x * d, pos.z + s.t.z * d);
+    const a = this.groundAt(pos.x - s.t.x * d, pos.z - s.t.z * d), b = this.groundAt(pos.x + s.t.x * d, pos.z + s.t.z * d);
     return (b - a) / (2 * d);
   }
 
@@ -1145,8 +1210,8 @@ Object.assign(World.prototype, {
     const m = this.samples[b.mid].p, line = [], colliders = [], out = this.samples[b.mid].hw + 1.15;
     for (let i = b.i0; i <= b.i1; i++) { const s = this.samples[i]; line.push({ x: s.p.x - m.x, y: s.p.y - m.y, z: s.p.z - m.z, nx: s.n.x, nz: s.n.z, bed: Math.min(s.p.y, this.terrainHeight(s.p.x, s.p.z)) - m.y }); }
     for (let i = b.i0; i < b.i1; i += 3) {
-      const a = this.samples[i], c = this.samples[Math.min(b.i1, i + 3)], len = Math.hypot(c.p.x - a.p.x, c.p.z - a.p.z), rot = Math.atan2(c.p.x - a.p.x, c.p.z - a.p.z);
-      for (const side of [1, -1]) colliders.push({ x: (a.p.x + c.p.x) / 2 + a.n.x * side * out, z: (a.p.z + c.p.z) / 2 + a.n.z * side * out, hw: 0.45, hd: len / 2 + 0.2, r: len / 2 + 0.6, rot });
+      const a = this.samples[i], c = this.samples[Math.min(b.i1, i + 3)], len = Math.hypot(c.p.x - a.p.x, c.p.z - a.p.z), rot = Math.atan2(c.p.x - a.p.x, c.p.z - a.p.z), deck = Math.min(a.p.y, c.p.y);
+      for (const side of [1, -1]) colliders.push({ x: (a.p.x + c.p.x) / 2 + a.n.x * side * out, z: (a.p.z + c.p.z) / 2 + a.n.z * side * out, hw: 0.45, hd: len / 2 + 0.2, r: len / 2 + 0.6, rot, deck });
     }
     const type = b.road.kind === 'dirt' ? 'timber' : b.road.kind === 'lane' ? 'stone' : 'steel';
     this.props.push({ kind: 'bridge', type, x: m.x, y: m.y, z: m.z, rot: 0, w: 1, d: 1, h: 1, r: 1, variant: 0, map: false, colliders, line, hw: this.samples[b.mid].hw, water: b.water - m.y, river: b.river.id });

@@ -72,7 +72,7 @@ export function terrainLayer(world, size = 1536) {
     mix(c, lerp(T.grass, T.grassAlt, n), w.grass);
     mix(c, T.forest, w.forest);
     mix(c, lerp(T.desert, T.desertAlt, n), w.desert);
-    mix(c, lerp(T.rock, T.snow, smoothstep(168, 182, h + 14 * fbm(x, z, 70, 2, 22))), w.alpine);
+    mix(c, lerp(T.snow, T.rock, smoothstep(0.55, 0.9, Math.hypot(hx, hz) / (2 * step)) * 0.7), w.alpine);      // snow, with the cliffs bare
     mix(c, T.city, w.city);
     mix(c, T.coast, w.coast);
     let col = c.map(v => v * shade);
@@ -194,11 +194,10 @@ export function drawPropFootprints(ctx, props, view, scale) {
 /** A little lighthouse, `r` units tall either side of the point. */
 function drawLighthouse(ctx, x, y, r) {
   ctx.save(); ctx.translate(x, y); ctx.scale(r / 10, r / 10); ctx.lineJoin = 'round';
-  ctx.fillStyle = 'rgba(255,236,160,0.55)'; ctx.beginPath(); ctx.moveTo(0, -6.4); ctx.lineTo(15, -11); ctx.lineTo(15, -2); ctx.closePath(); ctx.moveTo(0, -6.4); ctx.lineTo(-15, -11); ctx.lineTo(-15, -2); ctx.closePath(); ctx.fill();
   const tower = (a, b, color) => { const w = (t) => 2.2 + 1.9 * t; ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(-w(a), -4 + 13 * a); ctx.lineTo(w(a), -4 + 13 * a); ctx.lineTo(w(b), -4 + 13 * b); ctx.lineTo(-w(b), -4 + 13 * b); ctx.fill(); };
   ctx.strokeStyle = 'rgba(12,16,24,0.9)'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(-2.2, -4); ctx.lineTo(-4.1, 9); ctx.lineTo(4.1, 9); ctx.lineTo(2.2, -4); ctx.lineTo(2.2, -8); ctx.lineTo(0, -11); ctx.lineTo(-2.2, -8); ctx.closePath(); ctx.stroke();
   for (let i = 0; i < 5; i++) tower(i / 5, (i + 1) / 5, i % 2 ? '#d8352a' : '#fff');
-  ctx.fillStyle = '#ffe9a0'; ctx.fillRect(-2.2, -8, 4.4, 4); ctx.fillStyle = '#d8352a'; ctx.beginPath(); ctx.moveTo(-3, -8); ctx.lineTo(0, -11.5); ctx.lineTo(3, -8); ctx.fill();
+  ctx.fillStyle = '#9fc6dd'; ctx.fillRect(-2.2, -8, 4.4, 4); ctx.fillStyle = '#d8352a'; ctx.beginPath(); ctx.moveTo(-3, -8); ctx.lineTo(0, -11.5); ctx.lineTo(3, -8); ctx.fill();
   ctx.restore();
 }
 

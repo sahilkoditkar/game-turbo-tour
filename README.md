@@ -24,14 +24,14 @@ website, so it is hosted directly on GitHub Pages (or any static host).
 - **Free Roam open world** (new): an island about 6 km across, streamed in chunks around you, with sea
   all the way round and an irregular coastline of beaches, headlands (Lighthouse Point, Sunset Cape,
   Frost Point…), a cove and a bay. Six regions: Meadowvale farmland, Pinewood Hills forest, Red Mesa Flats
-  desert, the Frostpeak alpine pass, the Azure Shore and Turbo City, whose streets bend and run on uneven
+  desert, the snowbound Frostpeak Pass, the Azure Shore and Turbo City, whose streets bend and run on uneven
   blocks (two stop short at T-junctions), with buildings turned to face their street and seven roads in
   and out. Thirty-five roads from two highway rings (the Island Ring inland, and the 20 km Shoreline Highway all
   the way round by the sea, on a shelf along the cliffs in the north) down to gravel trails, all joined into one network: every road meets another at a real junction, where
   both surfaces match across the whole crossing and the markings and kerbs stop at its edge. Three
   rivers run from the hills to the sea, one of them through a lake, under twelve bridges: steel arches on
   the big roads, stone arches in the lanes, timber trestles on the tracks. A lighthouse stands on each
-  of five headlands with its light sweeping round. Outside
+  of five headlands. Outside
   the city the roadsides are lived in: villages, farms with barns, silos and hay bales, forest cabins,
   desert shacks and a water tower, mountain lodges, beach huts and lifeguard towers, gas stations,
   billboards, utility poles, boulders, and green direction signs before every junction. Every circuit and stage
@@ -46,6 +46,10 @@ website, so it is hosted directly on GitHub Pages (or any static host).
   have discovered. Your position and all progress
   save in the browser. Ambient traffic drives the network in its lane, slows for corners, queues behind
   you, turns at junctions and can be hit (or passed closely for a near-miss XP bonus).
+- **Driving off the road**: the whole island can be driven. The car stands on the ground you see, tilts with
+  it on springs, pulls uphill until the wheels run out of grip (about 35° for most cars, steeper in the
+  rally cars), drifts downhill across a slope and flies off a fast crest. Rivers can be crossed anywhere,
+  water up to the door sills. Tree trunks and boulders are solid; bushes are not.
 - **The Takeover**: a crew runs each of the six regions, and its colours fly there. Everything you do in a
   region takes ground from its crew: races, stages, speed traps, drift and speed zones, bonus boards, and
   what happens on the street. Crew cars pull up beside you, or you pull up to one of
@@ -216,7 +220,7 @@ src/worlddef.js       its map data: coast, regions, rivers, roads, events
 src/horizon.js        free roam: streams the island in and runs everything on it
 src/horizonhud.js     free roam's HUD and radar        src/worldmap.js   the full-screen map
 src/rivers.js         the rivers' courses, water levels and valleys
-src/bridges.js        steel, stone and timber bridges   src/lighthouse.js the lighthouses and their light
+src/bridges.js        steel, stone and timber bridges   src/lighthouse.js the lighthouses
 src/takeover.js       the six crews, who holds how much, and what each thing you do is worth
 src/streetlife.js     duels, cash drops, runners, hunting packs and boss races
 src/rival.js          how a crew car drives             src/flags.js      crew colours by the road

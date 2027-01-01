@@ -1,9 +1,8 @@
-// The lighthouses on the headlands: one shared model (a banded tower with a railed gallery, a
-// glass lantern and a keeper's cottage) and a light that sweeps round over the sea.
+// The lighthouses on the headlands: one shared model, a banded tower with a railed gallery, a
+// glass lantern and a keeper's cottage. The lamp is off: it is always day on the island.
 import * as THREE from 'three';
 
 const H = 23;                // height of the gallery
-const SWEEP = 0.62;          // radians a second: a flash about every five seconds (two beams)
 
 function model() {
   const pos = [], nor = [], col = [], idx = [], c = new THREE.Color(), v = new THREE.Vector3(), n = new THREE.Vector3();
@@ -37,54 +36,14 @@ function model() {
   return g;
 }
 
-/** Two opposite shafts of light, brightest at the lamp and along their middle. */
-function beams() {
-  const mat = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.AdditiveBlending, uniforms: { uPower: { value: 0.34 } },
-    vertexShader: 'varying vec2 vUv; varying vec3 vN; varying vec3 vE;\nvoid main() { vUv = uv; vec4 e = modelViewMatrix * vec4(position, 1.0); vE = -e.xyz; vN = normalMatrix * normal; gl_Position = projectionMatrix * e; }',
-    fragmentShader: 'uniform float uPower; varying vec2 vUv; varying vec3 vN; varying vec3 vE;\nvoid main() { float rim = abs(dot(normalize(vN), normalize(vE))); float a = uPower * pow(vUv.y, 2.2) * smoothstep(0.0, 0.55, rim); gl_FragColor = vec4(vec3(1.0, 0.95, 0.78) * a, a); }',
-  });
-  const L = 150, one = new THREE.CylinderGeometry(0.75, 9, L, 20, 1, true); one.translate(0, -L / 2, 0); one.rotateZ(Math.PI / 2);     // the narrow end at the lamp, out along +x
-  const g = new THREE.Group();
-  for (const r of [0, Math.PI]) { const m = new THREE.Mesh(one, mat); m.rotation.y = r; g.add(m); }
-  return g;
-}
-
-function glowTexture() {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
-  const x = c.getContext('2d'), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
-  g.addColorStop(0, 'rgba(255,250,225,1)'); g.addColorStop(0.2, 'rgba(255,236,170,.8)'); g.addColorStop(1, 'rgba(255,220,140,0)');
-  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
-  return new THREE.CanvasTexture(c);
-}
-
-export class Lighthouses {
-  /** @param places [{ x, y, z, rot }] */
-  constructor(scene, places, highQ) {
-    this.group = new THREE.Group(); this.lamps = [];
-    const geo = model(), mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 });
-    const lamp = new THREE.MeshBasicMaterial({ color: 0xffefb8 }), bulb = new THREE.CylinderGeometry(1.35, 1.35, 2.1, 12), glow = glowTexture();
-    const shafts = beams();
-    places.forEach((p, i) => {
-      const m = new THREE.Mesh(geo, mat); m.position.set(p.x, p.y, p.z); m.rotation.y = p.rot; m.castShadow = highQ; m.receiveShadow = true;
-      const light = new THREE.Mesh(bulb, lamp); light.position.y = H + 2.6; m.add(light);
-      const turn = i ? shafts.clone() : shafts; turn.position.y = H + 2.7; turn.rotation.y = i * 1.3; m.add(turn);
-      const flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: glow, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false })); flare.position.y = H + 2.7; m.add(flare);
-      this.group.add(m); this.lamps.push({ m, turn, flare, p });
-    });
-    this.shaft = shafts.children[0].material;
-    scene.add(this.group);
+/** All of them: `places` is [{ x, y, z, rot }]. They go with the scene (disposeScene). */
+export function lighthouses(places, highQ) {
+  const group = new THREE.Group(), geo = model(), mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0xbfd4dc, roughness: 0.15, metalness: 0.1 }), lantern = new THREE.CylinderGeometry(1.5, 1.5, 2.3, 16);
+  for (const p of places) {
+    const m = new THREE.Mesh(geo, mat); m.position.set(p.x, p.y, p.z); m.rotation.y = p.rot; m.castShadow = highQ; m.receiveShadow = true;
+    const g = new THREE.Mesh(lantern, glass); g.position.y = H + 2.65; m.add(g);
+    group.add(m);
   }
-
-  /** Turn the light; it flashes as a beam sweeps past your eye. */
-  update(dt, eye) {
-    for (const { turn, flare, m, p } of this.lamps) {
-      turn.rotation.y = (turn.rotation.y + dt * SWEEP) % (Math.PI * 2);
-      const dx = eye.x - p.x, dz = eye.z - p.z, d = Math.hypot(dx, dz), a = Math.atan2(-dz, dx) - m.rotation.y - turn.rotation.y;
-      const hit = Math.max(0, Math.cos(a) ** 2) ** 40, size = (3.5 + 10 * hit) * Math.min(4, 1 + d / 500);
-      flare.scale.set(size, size, 1); flare.material.opacity = 0.35 + 0.65 * hit;
-    }
-  }
-
-  dispose() { this.group.removeFromParent(); this.group.traverse((o) => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } }); }
+  return group;
 }

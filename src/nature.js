@@ -221,7 +221,8 @@ const SPECIES = {};
 const BUILD = {
   spirePine: () => fir(2, 0x658947, 0xa2be5f, { h: 14.5, w: 2.7, tiers: 11, per: 5 }),
   stackPine: () => fir(3, 0x5a7e46, 0x91b258, { h: 11.5, w: 3.5, tiers: 9, per: 6, bare: 1.1 }),
-  snowPine: () => fir(4, 0x93a69b, 0xf4f8fa, { h: 12.5, w: 3.0, tiers: 10, per: 6, bare: 1.1 }),
+  snowPine: () => fir(4, 0x6f8f7c, 0xffffff, { h: 12.5, w: 3.0, tiers: 10, per: 6, bare: 1.1 }),
+  frostPine: () => fir(2, 0x47694a, 0xa9c4b0, { h: 14.5, w: 2.7, tiers: 11, per: 5 }),
   oak: () => broadTree(11, 0x6d8439, 0xa3b752, { spread: 1.12, cards: 44 }),
   birch: () => broadTree(15, 0x8a9a45, 0xc0c768, { trunk: 0xc9c4b8, h: 1.18, spread: 0.72, cards: 34 }),
   roundAutumn: () => broadTree(12, 0xa85f28, 0xdd9a3e),
@@ -252,7 +253,7 @@ function species(name) {
 /** Which trees grow in each biome, with weights. */
 const TREES = {
   forest: [['spirePine', 0.42], ['stackPine', 0.33], ['oak', 0.13], ['birch', 0.12]],
-  alpine: [['snowPine', 0.6], ['spirePine', 0.4]],
+  alpine: [['snowPine', 0.55], ['frostPine', 0.45]],
   meadow: [['oak', 0.42], ['birch', 0.2], ['roundAutumn', 0.1], ['roundGold', 0.08], ['roundBlossom', 0.04], ['stackPine', 0.16]],
   park: [['oak', 0.5], ['roundBlossom', 0.2], ['birch', 0.3]],
   coast: [['palm', 0.5], ['palmTall', 0.3], ['oak', 0.2]],
@@ -280,6 +281,13 @@ function pick(table, r) {
   let acc = 0;
   for (const [name, w] of table) { acc += w; if (r < acc) return name; }
   return table[table.length - 1][0];
+}
+/** Radius of what a car cannot drive through at a plant's foot, in metres at scale 1: trunks and boulders. Bushes and grass give way. */
+const SOLID = { birch: 0.32, palm: 0.34, palmTall: 0.34, saguaro: 0.5, rockGrey: 1.05, rockLight: 1, rockRed: 1.15 };
+/** The same for the plant at `p` ([x, z, scale, ...]) of a biome's layer, scaled; 0 if a car drives through it. */
+export function solidRadius(biome, layer, p) {
+  const [tables, salt] = LAYERS[layer], name = pick(tables[biome], hash(p[0], p[1], salt));
+  return (SOLID[name] ?? (layer === 'trees' ? 0.42 : 0)) * p[2];
 }
 const squashOf = (x, z, layer) => (layer === 'trees' ? 0.92 + hash(x, z, 8) * 0.22 : 0.8 + hash(x, z, 9) * 0.5);
 

@@ -2,7 +2,7 @@
 // run its regions (takeover.js, streetlife.js); the circuits are drive-up events, with speed
 // traps, drift zones, speed zones and bonus boards between them. Progress lives in profile.horizon.
 import * as THREE from 'three';
-import { World, fbm, smoothstep, mulberry32, coastDist, coastline } from './world.js';
+import { World, fbm, smoothstep, mulberry32, coastDist, coastline, TERRAIN_CELL, FORD } from './world.js';
 import { Car } from './car.js';
 import { disposeCarMesh, warmModels } from './carmodels.js';
 import { DriftFx } from './fx.js';
@@ -13,8 +13,8 @@ import { facadeMaterial, facadeUV } from './facade.js';
 import { drawViews, compile, drawn } from './post.js';
 import { warmTextures } from './textures.js';
 import { seaMesh, riverMesh } from './water.js';
-import { Lighthouses } from './lighthouse.js';
-import { vegetationMesh, vegetationSteps, hasGrass, wind } from './nature.js';
+import { lighthouses } from './lighthouse.js';
+import { vegetationMesh, vegetationSteps, hasGrass, wind, solidRadius } from './nature.js';
 import { substeps, MAX_FRAME } from './step.js';
 import { fmtSpeed } from './format.js';
 import { terrainLayer } from './worldmap.js';
@@ -33,7 +33,7 @@ import { StreetLife } from './streetlife.js';
 import { TurfFlags } from './flags.js';
 
 const CHUNK = 200;        // metres
-const SEG = 20;           // terrain cells per chunk side (10 m)
+const SEG = CHUNK / TERRAIN_CELL;   // terrain cells per chunk side
 // chunks are kept within this radius of the player
 const VIEW_RADIUS = { high: 1150, medium: 1000, low: 850 };
 const BUILD_MS = 2;       // main-thread time a frame may spend building chunks while driving
@@ -118,6 +118,7 @@ export class Horizon {
     this.street = new StreetLife(this);
     this.fx = new DriftFx(this.scene, this.world, this.quality);
     this.camera = new THREE.PerspectiveCamera(70, 1, 0.5, 6000);
+    this.camera.userData.ground = (x, z) => this.world.groundAt(x, z);
     this.camera.userData.shake = 0;
     this.hud = new HorizonHUD(this);
     if (['new', 'moved', 'event', 'crews'].includes(this.prog.guide)) this._guideStep(this.prog.guide);
@@ -260,14 +261,15 @@ export class Horizon {
     const pieces = [];   // every strip, merged below into one mesh per material per map tile
     const add = (geo, mat) => pieces.push([geo, mat]);
     const matByKind = {}, shMats = {};
-    const padMat = roadMaterial({ color: ROAD_COLORS.pad, lanes: 0 });
+    const padMat = roadMaterial({ color: ROAD_COLORS.pad, lanes: 0, snow: true });
+    this.snowAt = Float32Array.from(this.world.samples, (s) => this.world.regionWeights(s.p.x, s.p.z).alpine);   // how snowy each bit of road is
     for (const road of this.world.roads) {
       const yo = road.yOff;
       const every = road.kind === 'highway' ? 15 : 12;       // a whole number of dashes round a loop
       const reps = road.closed ? Math.max(1, Math.round(road.length / every)) * every : road.length;
       const uv = (li, side) => [side, (li / road.n) * reps];
       const wide = road.kind === 'highway' || road.kind === 'road', dirt = road.kind === 'dirt';
-      const mat = matByKind[road.kind] || (matByKind[road.kind] = roadMaterial({ color: ROAD_COLORS[road.kind], width: road.width, lanes: dirt ? 0 : wide ? 4 : 2, centre: wide ? 'solid' : null, dirt, dash: road.kind === 'highway' ? [5, 15] : [4, 12], dust: dirt ? 0x6f7a44 : 0x8a8068 }));
+      const mat = matByKind[road.kind] || (matByKind[road.kind] = roadMaterial({ color: ROAD_COLORS[road.kind], width: road.width, lanes: dirt ? 0 : wide ? 4 : 2, centre: wide ? 'solid' : null, dirt, dash: road.kind === 'highway' ? [5, 15] : [4, 12], dust: dirt ? 0x6f7a44 : 0x8a8068, snow: true }));
       // Inside junctions the surface is plain asphalt (no edge or centre lines running
       // across the other road). A minor road there sits a few centimetres under the
       // major so the two never fight; both lie on the major road's surface.
@@ -285,7 +287,7 @@ export class Horizon {
       const street = road.kind === 'street';
       const shW = street ? 2.4 : 2.8;
       const shColor = street ? 0x96958f : (road.kind === 'dirt' ? 0x6f6a42 : 0x857d6c);
-      const shMat = shMats[shColor] || (shMats[shColor] = addDetail(new THREE.MeshStandardMaterial({ color: shColor, roughness: 1 }), street ? { mix: [0, 0.4, 0.6], scale: 0.42, amount: 0.6 } : { mix: [0.25, 0.75, 0], scale: 0.3, amount: 0.95 }));
+      const shMat = shMats[shColor] || (shMats[shColor] = addDetail(new THREE.MeshStandardMaterial({ color: shColor, roughness: 1 }), street ? { mix: [0, 0.4, 0.6], scale: 0.42, amount: 0.6, snow: true } : { mix: [0.25, 0.75, 0], scale: 0.3, amount: 0.95, snow: true }));
       const yOuter = street ? yo + 0.14 : yo - 0.1, yInner = street ? yo + 0.14 : yo;
       const sideOk = (key) => (li) => !W.samples[road.i0 + (li % road.n)][key];
       for (const [a, b] of runs(road, sideOk('noL'))) {
@@ -313,7 +315,7 @@ export class Horizon {
     const W = this.world, N = road.n;
     const last = to === null ? (road.closed ? N : N - 1) : to;
     const M = last - from + 1;
-    const pos = new Float32Array(M * 6), uv = new Float32Array(M * 4);
+    const pos = new Float32Array(M * 6), uv = new Float32Array(M * 4), snow = new Float32Array(M * 2);
     for (let m = 0; m < M; m++) {
       const li = from + m;
       const s = W.samples[road.i0 + (li % N)];
@@ -323,6 +325,7 @@ export class Horizon {
       pos.set([s.p.x + s.n.x * A, yA + ya, s.p.z + s.n.z * A, s.p.x + s.n.x * B, yB + yb, s.p.z + s.n.z * B], m * 6);
       const ua = uvFn ? uvFn(li, 0) : [0, li / 4], ub = uvFn ? uvFn(li, 1) : [1, li / 4];
       uv.set([ua[0], ua[1], ub[0], ub[1]], m * 4);
+      snow[m * 2] = snow[m * 2 + 1] = this.snowAt[road.i0 + (li % N)];
     }
     const idx = [];
     for (let m = 0; m < M - 1; m++) {
@@ -332,6 +335,7 @@ export class Horizon {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setAttribute('aSnow', new THREE.BufferAttribute(snow, 1));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     return geo;
@@ -375,7 +379,7 @@ export class Horizon {
     this.seaTime = sea.userData.time;
     this.scene.add(sea);
     for (const r of W.rivers.list) this.scene.add(riverMesh(r, this.seaTime));
-    this.lights = new Lighthouses(this.scene, W.lighthouses, this.highQ);
+    this.scene.add(lighthouses(W.lighthouses, this.highQ));
 
     // Shared terrain material (ground.js): region colours with grain, patches and bare rock
     this.terrainMat = groundMaterial({ rock: 0x8a8580 });
@@ -584,21 +588,25 @@ export class Horizon {
     mesh.receiveShadow = true;
     group.add(mesh);
 
-    const chunk = { group, x: x0, z: z0, buildings: [] };
+    const chunk = { group, x: x0, z: z0, buildings: [], trunks: [] };   // trunks: [x, z, radius] of trees and boulders
     const rand = mulberry32(cx * 73856093 ^ cz * 19349663 ^ 0x5bd1e995);
     const cityPad = CITY_OUTSKIRTS + CHUNK / 2 + 30;   // any chunk that can hold a city building
     const inCity = x0 > CITY.x0 - cityPad && x0 < CITY.x1 + cityPad && z0 > CITY.z0 - cityPad && z0 < CITY.z1 + cityPad;
 
     // Trees, then bushes and boulders (denser near the roads, where they frame the view)
-    const region = W.regionAt(x0, z0).id;
-    const density = { forest: this.quality === 'high' ? 0.0016 : 0.0011, grass: 0.00028, alpine: 0.0004, coast: 0.0003, desert: 0.00016, city: 0 }[region] || 0;
-    const biome = { forest: 'forest', grass: 'meadow', alpine: 'alpine', coast: 'coast', desert: 'desert' }[region];
-    if (density > 0 && biome && coastDist(x0, z0) > -CHUNK) {
+    const here = new Set();       // every region with a part in this chunk: each plant belongs to the region it stands in
+    for (let i = 0; i < 9; i++) here.add(W.regionAt(x0 + (i % 3 - 1) * CHUNK / 2, z0 + (Math.floor(i / 3) - 1) * CHUNK / 2).id);
+    const plants = [];
+    for (const region of here) {
+      const density = { forest: this.quality === 'high' ? 0.0016 : 0.0011, grass: 0.00028, alpine: 0.0004, coast: 0.0003, desert: 0.00016 }[region] || 0;
+      const biome = { forest: 'forest', grass: 'meadow', alpine: 'alpine', coast: 'coast', desert: 'desert' }[region];
+      if (!density || coastDist(x0, z0) <= -CHUNK) continue;
+      const mixed = here.size > 1, foreign = (x, z) => mixed && W.regionAt(x, z).id !== region;
       const spot = (count, clearance, scale) => {
         const out = [];
-        for (let t = 0; t < count * 3 && out.length < count; t++) {
+        for (let t = 0; t < count * (mixed ? 1.3 : 3) && out.length < count; t++) {
           const x = x0 + (rand() - 0.5) * CHUNK, z = z0 + (rand() - 0.5) * CHUNK;
-          if (coastDist(x, z) < 45 || W.rivers.dist(x, z) < clearance * 0.6 || W.underSea(x, z)) continue;
+          if (foreign(x, z) || coastDist(x, z) < 45 || W.rivers.dist(x, z) < clearance * 0.6 || W.underSea(x, z)) continue;
           if (x > CITY.x0 - 90 && x < CITY.x1 + 90 && z > CITY.z0 - 90 && z < CITY.z1 + 90) continue;
           const near = W.nearestGlobal(x, z, 1);
           if (near.idx >= 0 && near.dist < W.samples[near.idx].hw + clearance) continue;
@@ -619,12 +627,16 @@ export class Horizon {
           const x = x0 + (rand() - 0.5) * CHUNK, z = z0 + (rand() - 0.5) * CHUNK, near = W.nearestGlobal(x, z, 1);
           if (near.idx < 0) continue;
           const off = near.dist - W.samples[near.idx].hw;
-          if (off < 3.2 || off > 4 + rand() * 26 || coastDist(x, z) < 60 || W.rivers.dist(x, z) < 2.5) continue;
+          if (off < 3.2 || off > 4 + rand() * 26 || coastDist(x, z) < 60 || W.rivers.dist(x, z) < 2.5 || foreign(x, z)) continue;
           grass.push([x, z, 0.8 + rand() * 0.8, rand() * 6.283, W.terrainHeight(x, z)]);
         }
         yield;
       }
-      const veg = yield* vegetationSteps([[biome, trees, 'trees'], [biome, under, 'under'], [biome, grass, 'grass']], this.highQ);   // one draw call per chunk
+      plants.push([biome, trees, 'trees'], [biome, under, 'under'], [biome, grass, 'grass']);
+      for (const [layer, list] of [['trees', trees], ['under', under]]) for (const p of list) { const r = solidRadius(biome, layer, p); if (r) chunk.trunks.push([p[0], p[1], r]); }
+    }
+    if (plants.length) {
+      const veg = yield* vegetationSteps(plants, this.highQ);   // one draw call per chunk
       if (veg) group.add(veg);
       yield;
     }
@@ -742,8 +754,7 @@ export class Horizon {
   }
 
   resetCar() {
-    const idx = this.world.nearestGlobal(this.car.pos.x, this.car.pos.z).idx;
-    if (idx >= 0) this.placeAt(idx);
+    this.placeAt(this.world.nearestIndex(this.car.pos));      // however far out in the wilds
     this.endDrift(true); this.zone = null;
   }
 
@@ -752,7 +763,6 @@ export class Horizon {
     dt = Math.min(dt, MAX_FRAME);
     this.time += dt;
     this.seaTime.value = wind.value = this.time;
-    this.lights.update(dt, this.camera.position);
     const car = this.car;
     const p = this.profile;
     const ctl = getControl(p.settings.p1Control);
@@ -802,6 +812,11 @@ export class Horizon {
     for (const r of this.street.rivals) if (!r.parked) drivers.push(r.car);
     this.fx.update(drivers, dt);
     if (car.wallHit > 4) { this.camera.userData.shake = Math.min(0.6, car.wallHit * 0.05); this.audio.impact(car.wallHit); }
+    if (car.landed > 3) {         // down from a jump, or hard over a bump
+      this.camera.userData.shake = Math.max(this.camera.userData.shake, Math.min(0.5, car.landed * 0.035));
+      if (car.landed > 4.5) { this.audio.impact(car.landed * 0.6); this.fx.land(car, car.landed); }
+    }
+    car.landed = 0;
     updateChaseCamera(this.camera, car, dt, this.tmp2);
     aimSun(this.sun, this.tmp2.copy(car.pos));
     if (this.engine) this.audio.updateEngine(this.engine, clamp(car.speed / car.stats.maxSpeed, 0, 1), car.input.throttle, car.drifting || (car.input.handbrake && car.speed > 5), 1);
@@ -840,7 +855,7 @@ export class Horizon {
     return down && !was;
   }
 
-  /** The shoreline (a little way into the water) and city buildings are solid. */
+  /** The shoreline (a little way into the water), buildings, tree trunks and boulders are solid. */
   _collideWorld(car) {
     let hit = 0;
     const push = (nx, nz, pen) => {
@@ -858,28 +873,29 @@ export class Horizon {
       const gl = Math.hypot(gx, gz) || 1;
       push(gx / gl, gz / gl, DEEP - d);
     }
-    // a river: you can wade in at the edge, the deep middle turns you back (a bridge is above it all)
-    const rv = this.world.rivers.at(car.pos.x, car.pos.z);
-    car.wade = 0;
-    if (rv && rv.d < 0) {
-      const s = this.world.samples[car.trackIdx];
-      if (!(s.br && Math.abs(this.world.lateral(car.pos, car.trackIdx)) < s.hw + 1.6)) {
-        const c = this.world.rivers.S[rv.i], side = Math.sign((car.pos.x - c.x) * -c.tz + (car.pos.z - c.z) * c.tx) || 1;
-        const deep = -rv.d;
-        car.wade = Math.min(1, deep / 4);
-        const drag = 1 - 0.022 * car.wade;
-        car.vel.x *= drag; car.vel.z *= drag; car.vf *= drag; car.vr *= drag;
-        if (deep > 5) push(-c.tz * side, c.tx * side, Math.min(1.2, deep - 5));
-      }
-    }
+    // a river: the car drives through it anywhere, water up to the door sills slowing it down
+    const rv = this.world.rivers.at(car.pos.x, car.pos.z), wet = rv && rv.d < 0 ? clamp((rv.y + 0.12 - car.pos.y) / FORD, 0, 1) : 0;
+    if (wet > 0.3 && car.wade <= 0.3 && car.speed > 6) { car.plunge = Math.min(1, car.speed / 30); if (car.isPlayer) this.audio.impact(4 * car.plunge, 1500, 0.55); }
+    car.wade = wet;
     // buildings in the surrounding chunks (each is a box turned to face its street)
     const ccx = Math.floor(car.pos.x / CHUNK), ccz = Math.floor(car.pos.z / CHUNK);
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
       const c = this.chunks.get(this._chunkKey(ccx + dx, ccz + dz));
-      if (!c || !c.buildings.length) continue;
+      if (!c) continue;
+      if (car.rough > 0) for (const [x, z, r] of c.trunks) {
+        const ox = car.pos.x - x, oz = car.pos.z - z;
+        if (ox * ox + oz * oz > (r + 3) * (r + 3)) continue;
+        // the car as two circles, one over each axle: a glancing hit turns it round the trunk
+        for (const a of [1.3, -1.2]) {
+          const fx = Math.sin(car.heading), fz = Math.cos(car.heading), px = car.pos.x + fx * a - x, pz = car.pos.z + fz * a - z, d = Math.hypot(px, pz) || 0.01, pen = r + 0.92 - d;
+          if (pen <= 0) continue;
+          push(px / d, pz / d, pen);
+          car.heading += clamp((px * fz - pz * fx) / d * Math.sign(a) * pen * 0.45, -0.12, 0.12);
+        }
+      }
       for (const b of c.buildings) {
         const ox = car.pos.x - b.x, oz = car.pos.z - b.z;
-        if (ox * ox + oz * oz > (b.r + 3) * (b.r + 3)) continue;
+        if (ox * ox + oz * oz > (b.r + 3) * (b.r + 3) || car.pos.y < b.deck - 1.6) continue;      // (or passing under a bridge)
         const cs = Math.cos(b.rot), sn = Math.sin(b.rot);
         const lx = ox * cs - oz * sn, lz = ox * sn + oz * cs;     // car in the building's own frame
         const px = b.hw + 1.1 - Math.abs(lx), pz = b.hd + 1.1 - Math.abs(lz);
@@ -1185,7 +1201,7 @@ export class Horizon {
     this.audio.stopEngines();
     this.disposed = true;
     this.street.dispose();
-    this.flags.dispose(); this.lights.dispose();
+    this.flags.dispose();
     this.hud.dispose();
     this.fx.dispose();
     this.input.setTouchVisible(false);
@@ -1208,7 +1224,7 @@ export class Horizon {
  */
 /**
  * Merge [geometry, material] pieces into one mesh per material per square tile (by the
- * piece's centre). Pieces carry position, normal and uv; the source geometries are freed.
+ * piece's centre). Pieces carry position, normal, uv and aSnow; the source geometries are freed.
  */
 function mergeByTile(pieces, tile) {
   const bins = new Map();
@@ -1223,12 +1239,13 @@ function mergeByTile(pieces, tile) {
   for (const { mat, list } of bins.values()) {
     let nv = 0, ni = 0;
     for (const g of list) { nv += g.attributes.position.count; ni += g.index.count; }
-    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), idx = new Uint32Array(ni);
+    const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2), snow = new Float32Array(nv), idx = new Uint32Array(ni);
     let vo = 0, io = 0;
     for (const g of list) {
       pos.set(g.attributes.position.array, vo * 3);
       nor.set(g.attributes.normal.array, vo * 3);
       uv.set(g.attributes.uv.array, vo * 2);
+      snow.set(g.attributes.aSnow.array, vo);
       const I = g.index.array;
       for (let i = 0; i < I.length; i++) idx[io++] = I[i] + vo;
       vo += g.attributes.position.count;
@@ -1238,6 +1255,7 @@ function mergeByTile(pieces, tile) {
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setAttribute('aSnow', new THREE.BufferAttribute(snow, 1));
     geo.setIndex(new THREE.BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
     out.push(new THREE.Mesh(geo, mat));
@@ -1281,30 +1299,27 @@ function disposeGroup(root, all = false) {
   });
 }
 
-/** Ground colour at a point from the region blend, height (snow) and a little noise. */
+/** The colours of the land. */
 const C = {
   grass: new THREE.Color(0x6c9340), grassAlt: new THREE.Color(0x5a8236), forest: new THREE.Color(0x537838), desert: new THREE.Color(0xc99f67), desertAlt: new THREE.Color(0xb27f50),
-  rock: new THREE.Color(0x85827c), snow: new THREE.Color(0xe6ecf3), city: new THREE.Color(0x96948e), sand: new THREE.Color(0xd3c096), seabed: new THREE.Color(0x4b6b62), bank: { meadow: new THREE.Color(0x8d8468), forest: new THREE.Color(0x5a5342), desert: new THREE.Color(0xb27a4e) }, coast: new THREE.Color(0x7b9c4a), scree: new THREE.Color(0x6e7452),
+  rock: new THREE.Color(0x85827c), snow: new THREE.Color(0xf1f5fa), snowAlt: new THREE.Color(0xdfe8f2), city: new THREE.Color(0x96948e), sand: new THREE.Color(0xd3c096), seabed: new THREE.Color(0x4b6b62), bank: { meadow: new THREE.Color(0x8d8468), forest: new THREE.Color(0x5a5342), desert: new THREE.Color(0xb27a4e) }, coast: new THREE.Color(0x7b9c4a),
 };
 const tmpC = new THREE.Color();
 /** Ground colour at a point and, in `cover`, the shares of [grass, sand, rock, snow] for the ground shader. */
 function groundColor(W, x, z, h, out, cover) {
   const w = W.regionWeights(x, z);
-  const n = fbm(x, z, 60, 2, 21) * 0.5 + 0.5, snow = smoothstep(150, 200, h + (n - 0.5) * 50);
-  const alp = tmpC.copy(C.scree).lerp(C.rock, smoothstep(40, 130, h + (n - 0.5) * 60)).lerp(C.snow, snow), green = 1 - smoothstep(40, 130, h);
-  out.setRGB(alp.r * w.alpine, alp.g * w.alpine, alp.b * w.alpine);
+  const n = fbm(x, z, 60, 2, 21) * 0.5 + 0.5, snow = tmpC.copy(C.snow).lerp(C.snowAlt, n);   // Frostpeak is white from end to end; the shader bares the rock on its cliffs
+  out.setRGB(snow.r * w.alpine, snow.g * w.alpine, snow.b * w.alpine);
   const add = (c, k) => { if (k > 0.001) out.add(tmpC.copy(c).multiplyScalar(k)); };
   add(tmpC.copy(C.grass).lerp(C.grassAlt, n), w.grass);
   add(C.forest, w.forest);
   add(tmpC.copy(C.desert).lerp(C.desertAlt, n), w.desert);
   add(C.city, w.city);
   add(C.coast, w.coast);
-  cover[0] = w.grass + w.forest + w.coast + w.alpine * green * (1 - snow); cover[1] = w.desert;
-  cover[2] = w.alpine * (1 - green) * (1 - snow);   // the city is paved
-  cover[3] = w.alpine * snow;
-  // beaches all round the island (rocky under the mountains), sea bed beyond
+  cover[0] = w.grass + w.forest + w.coast; cover[1] = w.desert; cover[2] = 0; cover[3] = w.alpine;   // the city is paved
+  // beaches all round the island (under the mountains a narrow strip of rocks: the snow reaches almost to the water), sea bed beyond
   const cd = coastDist(x, z);
-  const beach = 1 - smoothstep(25, 120, cd);
+  const beach = 1 - smoothstep(25 - 10 * w.alpine, 120 - 70 * w.alpine, cd);
   if (beach > 0) {
     out.lerp(tmpC.copy(C.sand).lerp(C.rock, w.alpine * 0.85), beach);
     for (let k = 0; k < 4; k++) cover[k] *= 1 - beach;
