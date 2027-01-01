@@ -55,8 +55,8 @@ export const REGIONS = [
   { id: 'forest', name: 'Pinewood Hills', cx: -1900, cz: -1200, r: 950, soft: 650 },
   { id: 'desert', name: 'Red Mesa Flats', cx: 2250, cz: -600, r: 950, soft: 650, lx: 2330, lz: -960 },
   { id: 'city', name: 'Turbo City', cx: 1912, cz: 1712, r: 520, soft: 280, lx: 1912, lz: 1170 },
-  { id: 'coast', name: 'Azure Shore', lx: -1500, lz: 2700 },   // z-based, see World.regionWeights
-  { id: 'grass', name: 'Meadowvale', lx: -700, lz: 1450 },
+  { id: 'coast', name: 'Azure Shore', lx: -1000, lz: 2010 },   // z-based, see World.regionWeights
+  { id: 'grass', name: 'Meadowvale', lx: -880, lz: 560 },
 ];
 
 const RING_R = 1750;

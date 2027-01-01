@@ -192,6 +192,8 @@ export class World {
       w.desert += w.grass * east * (1 - shore); w.coast += w.grass * east * shore;
       w.grass *= 1 - north - east;
     }
+    // Azure Shore reaches inland past the southern curve of the Island Ring, so that the ring runs through every region but the city
+    if (w.grass > 0.001 && z > 1000) { const inland = w.grass * smoothstep(1330, 1630, z + 150 * fbm(x, z, 640, 2, 14)); w.coast += inland; w.grass -= inland; }
     let sum = 0;
     for (const k in w) sum += w[k] = w[k] * w[k] * w[k];
     for (const k in w) w[k] /= sum;

@@ -282,7 +282,8 @@ export class StreetLife {
       const d = Math.hypot(r.car.pos.x - car.pos.x, r.car.pos.z - car.pos.z);
       if (r.leaving === undefined) continue;
       r.leaving += dt;
-      if (d > 330 || (r.leaving > 14 && d > 90) || r.leaving > 40) { this._remove(r); continue; }
+      const seen = hz.traffic.inView(r.car.pos.x, r.car.pos.z);
+      if (d > (seen ? 560 : 200) || (r.leaving > 14 && d > 90 && !seen) || r.leaving > 150) { this._remove(r); continue; }
       r.drive(dt, others, r.top * 0.62);
     }
     this._physics(dt);

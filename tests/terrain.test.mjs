@@ -34,6 +34,12 @@ test('every region is one piece of land', () => {
   for (const r of REGIONS) assert.equal(pieces[r.id]?.length, 1, `${r.name} is in pieces of ${pieces[r.id]} squares`);
 });
 
+test('the Island Ring has a good stretch in every region but the city', () => {
+  const ring = W.roads.find((r) => r.name === 'Island Ring'), n = {};
+  for (let i = ring.i0; i <= ring.i1; i++) { const p = W.samples[i].p, r = W.regionAt(p.x, p.z).id; n[r] = (n[r] || 0) + 1; }
+  for (const r of REGIONS) if (r.id !== 'city') assert.ok(n[r.id] / ring.n > 0.12, `${r.name}: ${((n[r.id] || 0) / ring.n * 100).toFixed(0)}% of the ring`);
+});
+
 test('off the road the car stands on the drawn ground and tilts with it', () => {
   const up = onHill((x, z) => z * 0.3, 0, 8, 1, () => ({ throttle: 0.5 }));
   assert.ok(Math.abs(up.pos.y - 0.3 * up.pos.z) < 0.15, `${(up.pos.y - 0.3 * up.pos.z).toFixed(2)} m off the ground`);
